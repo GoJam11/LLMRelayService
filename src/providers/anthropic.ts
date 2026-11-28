@@ -61,6 +61,68 @@ function readSystemText(system: unknown): { text: string; cacheControl?: unknown
   return text.trim() ? { text, ...(cacheControl !== undefined ? { cacheControl } : {}) } : null;
 }
 
+/**
+ * 兼容 OpenAI 风格的 `messages: [{ role: "system", content: ... }]`：
+ * Anthropic Messages API 不接受 messages 里的 system role，会直接报错并提示
+ * 改用顶层 `system` 参数。这里在转发前把所有 system role 消息摘出来，
+ * 合并进顶层 `system`，messages 里不再留 system role。
+ *
+ * - content 可以是字符串，也可以是 text block 数组（cache_control 跟随保留）。
+ * - 已有顶层 system 时合并：字符串拼在原 system 之后，数组则追加 text block。
+ * - 空内容的 system 消息只摘除、不产生空的顶层 system。
+ */
+function hoistSystemRoleMessages(json: Record<string, unknown>): void {
+  const { messages } = json;
+  if (!Array.isArray(messages)) return;
+
+  const extracted: TextBlock[] = [];
+  const kept: unknown[] = [];
+  let removed = false;
+
+  for (const message of messages) {
+    if (
+      !message || typeof message !== 'object' || Array.isArray(message)
+      || (message as Record<string, unknown>).role !== 'system'
+    ) {
+      kept.push(message);
+      continue;
+    }
+    removed = true;
+    const content = (message as Record<string, unknown>).content;
+    if (typeof content === 'string') {
+      if (content.trim()) extracted.push({ type: 'text', text: content });
+    } else if (Array.isArray(content)) {
+      for (const block of content) {
+        if (!block || typeof block !== 'object' || Array.isArray(block)) continue;
+        const record = block as Record<string, unknown>;
+        if (typeof record.text !== 'string' || !record.text.trim()) continue;
+        extracted.push({
+          type: 'text',
+          text: record.text,
+          ...(record.cache_control !== undefined ? { cache_control: record.cache_control } : {}),
+        });
+      }
+    }
+  }
+
+  if (!removed) return;
+  json.messages = kept;
+  if (extracted.length === 0) return;
+
+  const hasCacheControl = extracted.some((block) => block.cache_control !== undefined);
+  if (Array.isArray(json.system)) {
+    json.system = [...json.system, ...extracted];
+  } else if (typeof json.system === 'string' && json.system.trim()) {
+    json.system = hasCacheControl
+      ? [{ type: 'text', text: json.system }, ...extracted]
+      : json.system + '\n\n' + extracted.map((block) => block.text).join('\n\n');
+  } else {
+    json.system = hasCacheControl
+      ? extracted
+      : extracted.map((block) => block.text).join('\n\n');
+  }
+}
+
 function findFirstUserMessageIndex(messages: unknown[]): number {
   return messages.findIndex((message) =>
     !!message && typeof message === 'object' && !Array.isArray(message)
@@ -179,6 +241,10 @@ function prepareRequest(options: ProviderPrepareRequestOptions): PreparedRequest
       body: null,
     };
   }
+
+  // 先把 messages 里的 system role 摘到顶层 system，后面的渠道 system 注入
+  // 和 claudeCodeCompat 搬运都只认顶层 system，一处归一、两处受益。
+  hoistSystemRoleMessages(workingJson);
 
   if (routeSystem) {
     injectRouteSystemIntoSystem(workingJson, routeSystem);
