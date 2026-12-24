@@ -27,6 +27,7 @@ import {
   getHttpStatusLabel,
   shortText,
 } from "@/features/dashboard/utils"
+import { useCurrency } from "@/lib/currency"
 
 function getNumericUsageValue(value: unknown): number {
   const numeric = Number(value ?? 0)
@@ -125,6 +126,7 @@ export function RequestLogTable({
   void onApplyModelFilter
   void onApplySourceTypeFilter
   const { t } = useTranslation()
+  useCurrency()
   const [hoveredId, setHoveredId] = useState<string | null>(null)
 
   const toggleSort = (nextKey: RequestSortKey) => {

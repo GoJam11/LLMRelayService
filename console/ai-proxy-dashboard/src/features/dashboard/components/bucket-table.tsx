@@ -32,6 +32,7 @@ import {
   formatTime,
   formatCost,
 } from "@/features/dashboard/utils"
+import { useCurrency } from "@/lib/currency"
 
 export function BucketTable({
   title,
@@ -47,6 +48,7 @@ export function BucketTable({
   showHitRate?: boolean
 }) {
   const { t } = useTranslation()
+  useCurrency()
   return (
     <Card>
       <CardHeader className="border-b border-border/60">

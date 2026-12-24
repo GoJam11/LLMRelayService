@@ -11,6 +11,7 @@ import { useUsageStats } from "@/features/dashboard/hooks/use-usage-stats"
 import type { ConsoleStatsBucket } from "@/features/dashboard/types"
 import { formatCost, formatCount, formatPercent } from "@/features/dashboard/utils"
 import { cn } from "@/lib/utils"
+import { convertUsdToDisplayAmount, useCurrency } from "@/lib/currency"
 
 const DONUT_PALETTE = [
   "var(--chart-1)",
@@ -56,6 +57,7 @@ export function UsagePage({
   } = useUsageStats(onUnauthorized, { initialClientFilter })
 
   const { t } = useTranslation()
+  useCurrency()
   const [group, setGroup] = useState<Group>(initialClientFilter ? "clients" : "clients")
 
   const groupTabs: { key: Group; label: string }[] = [
@@ -111,7 +113,7 @@ export function UsagePage({
         r.input,
         r.output,
         `${r.cacheRate.toFixed(1)}%`,
-        r.cost,
+        Number(convertUsdToDisplayAmount(r.cost).toFixed(6)),
         `${r.pct}%`,
       ].join(","),
     )

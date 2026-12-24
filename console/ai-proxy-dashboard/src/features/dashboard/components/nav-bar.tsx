@@ -1,6 +1,7 @@
 import { Code2, LogOut, Palette, Settings } from "lucide-react"
 import { useTranslation } from "react-i18next"
 
+import { setCurrency, useCurrency, type Currency } from "@/lib/currency"
 import { cn } from "@/lib/utils"
 
 type Page = "monitor" | "usage" | "providers" | "models" | "routes" | "keys" | "logs" | "settings" | "api" | "design"
@@ -30,6 +31,8 @@ export function NavBar({
   onLogout: () => void
 }) {
   const { t } = useTranslation()
+  const { currency, usdToCnyRate } = useCurrency()
+  const currencyOptions: Currency[] = ["USD", "CNY"]
 
   // Primary horizontal nav — design order: 监控 用量 日志 渠道 模型 密钥 路由
   const navItems: { page: Page; label: string }[] = [
@@ -82,6 +85,30 @@ export function NavBar({
 
       {/* Right controls */}
       <div className="flex items-center gap-2.5">
+        <div
+          role="group"
+          aria-label={t("nav.currencyLabel")}
+          title={`${t("nav.currencyLabel")} · ${t("nav.currencyRateHint", { rate: usdToCnyRate.toFixed(2) })}`}
+          className="flex h-8 items-center rounded-[9px] border border-border p-0.5 text-[11px] font-semibold"
+        >
+          {currencyOptions.map((option) => (
+            <button
+              key={option}
+              type="button"
+              aria-pressed={currency === option}
+              onClick={() => setCurrency(option)}
+              className={cn(
+                "h-full rounded-[6px] px-2 transition-colors",
+                currency === option
+                  ? "bg-primary text-primary-foreground"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              {option}
+            </button>
+          ))}
+        </div>
+
         <div className="hidden items-center gap-1.5 text-[12px] font-semibold text-primary lg:flex">
           <span className="lrs-pulse h-[7px] w-[7px] rounded-full bg-primary" />
           {t("nav.live")}

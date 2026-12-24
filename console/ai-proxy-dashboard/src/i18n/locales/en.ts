@@ -69,6 +69,8 @@ export default {
     loggingOut: "Logging out...",
     logout: "Logout",
     live: "Live",
+    currencyLabel: "Display Currency",
+    currencyRateHint: "Reference rate: 1 USD ≈ ¥{{rate}} CNY",
   },
 
   // ── Session / Login ──
@@ -840,8 +842,8 @@ export default {
     quotaExhausted: "Exhausted",
     manageQuota: "Quota",
     manageQuotaDialogTitle: "Set Cost Quota",
-    manageQuotaDialogDesc: "Set a cumulative cost limit for \"{{name}}\" in USD. Leave empty for unlimited usage.",
-    quotaInputLabel: "Cost Limit (USD)",
+    manageQuotaDialogDesc: "Set a cumulative cost limit for \"{{name}}\" in {{currency}}. Leave empty for unlimited usage.",
+    quotaInputLabel: "Cost Limit ({{currency}})",
     quotaInputPlaceholder: "Leave empty for unlimited",
     quotaInputHint: "{{used}} used so far",
     createQuotaHint: "Set a quota before distributing this key. Leave empty for unlimited usage.",

@@ -34,6 +34,7 @@ import {
   getCostMetricRows,
   shortText,
 } from "@/features/dashboard/utils"
+import { useCurrency } from "@/lib/currency"
 
 function statusStyle(code: number | null): { bg: string; fg: string } {
   if (code == null) return { bg: "var(--muted)", fg: "var(--lrs-faint)" }
@@ -113,6 +114,7 @@ export function DetailView({
   error: string
 }) {
   const { t } = useTranslation()
+  useCurrency()
 
   // Empty state
   if (!detail) {

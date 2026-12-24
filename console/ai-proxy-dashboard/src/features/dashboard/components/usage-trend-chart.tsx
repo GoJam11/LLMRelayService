@@ -19,11 +19,13 @@ import {
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import type { ConsoleUsageTimeSeriesPoint } from "@/features/dashboard/types"
 import { formatCost, formatCount } from "@/features/dashboard/utils"
+import { useCurrency } from "@/lib/currency"
 
 type MetricTab = "overview" | "tokens" | "cost" | "requests"
 
 export function UsageTrendChart({ points }: { points: ConsoleUsageTimeSeriesPoint[] }) {
   const { t } = useTranslation()
+  useCurrency()
   const [activeTab, setActiveTab] = useState<MetricTab>("overview")
 
   const tokenChartConfig = {

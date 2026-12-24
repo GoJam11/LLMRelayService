@@ -29,10 +29,21 @@ import { StatusBadge } from "@/components/patterns"
 import { createKey, deleteKey, fetchKeys, fetchModels, getKey, renameKey, setKeyAllowedModels, setKeyCostQuota } from "@/features/dashboard/api"
 import type { GatewayModel, ManagedApiKey, ManagedApiKeyDetail } from "@/features/dashboard/types"
 import { formatCost } from "@/features/dashboard/utils"
+import {
+  convertDisplayAmountToUsd,
+  convertUsdToDisplayAmount,
+  useCurrency,
+} from "@/lib/currency"
 
 function formatDateTime(timestamp: number | null) {
   if (!timestamp) return "--"
   return new Date(timestamp).toLocaleString("zh-CN", { hour12: false })
+}
+
+/** 后端额度始终以 USD 保存，编辑框按当前显示货币回填。 */
+function quotaToDraft(quotaUsd: number | null | undefined): string {
+  if (quotaUsd == null) return ""
+  return String(Number(convertUsdToDisplayAmount(Number(quotaUsd)).toFixed(4)))
 }
 
 async function copyText(value: string) {
@@ -52,6 +63,7 @@ export function KeysPage({
   onViewUsage: (client: string) => void
 }) {
   const { t } = useTranslation()
+  const { currency } = useCurrency()
   const [keys, setKeys] = useState<ManagedApiKey[] | null>(null)
   const [error, setError] = useState("")
   const [createOpen, setCreateOpen] = useState(false)
@@ -149,11 +161,12 @@ export function KeysPage({
     }
 
     const trimmedQuota = newKeyQuotaDraft.trim()
-    const costQuota = trimmedQuota === "" ? null : Number(trimmedQuota)
-    if (costQuota != null && (!Number.isFinite(costQuota) || costQuota < 0)) {
+    const parsedQuota = trimmedQuota === "" ? null : Number(trimmedQuota)
+    if (parsedQuota != null && (!Number.isFinite(parsedQuota) || parsedQuota < 0)) {
       setError(t("keys.quotaValidation"))
       return
     }
+    const costQuota = parsedQuota == null ? null : convertDisplayAmountToUsd(parsedQuota)
 
     try {
       setCreating(true)
@@ -231,7 +244,7 @@ export function KeysPage({
 
   const openQuotaDialog = (key: ManagedApiKey) => {
     setQuotaTarget(key)
-    setQuotaDraft(key.cost_quota == null ? "" : String(key.cost_quota))
+    setQuotaDraft(quotaToDraft(key.cost_quota))
     setQuotaOpen(true)
   }
 
@@ -288,11 +301,12 @@ export function KeysPage({
     if (!target) return
 
     const trimmed = quotaDraft.trim()
-    const costQuota = trimmed === "" ? null : Number(trimmed)
-    if (costQuota != null && (!Number.isFinite(costQuota) || costQuota < 0)) {
+    const parsedQuota = trimmed === "" ? null : Number(trimmed)
+    if (parsedQuota != null && (!Number.isFinite(parsedQuota) || parsedQuota < 0)) {
       setError(t("keys.quotaValidation"))
       return
     }
+    const costQuota = parsedQuota == null ? null : convertDisplayAmountToUsd(parsedQuota)
 
     try {
       setSavingQuotaId(target.id)
@@ -526,7 +540,7 @@ export function KeysPage({
             </FieldContent>
           </Field>
           <Field>
-            <FieldLabel htmlFor="new-key-quota">{t("keys.quotaInputLabel")}</FieldLabel>
+            <FieldLabel htmlFor="new-key-quota">{t("keys.quotaInputLabel", { currency })}</FieldLabel>
             <FieldContent>
               <Input
                 id="new-key-quota"
@@ -650,10 +664,10 @@ export function KeysPage({
         <DialogContent>
           <DialogHeader>
             <DialogTitle>{t("keys.manageQuotaDialogTitle")}</DialogTitle>
-            <DialogDescription>{t("keys.manageQuotaDialogDesc", { name: quotaTarget?.name ?? "" })}</DialogDescription>
+            <DialogDescription>{t("keys.manageQuotaDialogDesc", { name: quotaTarget?.name ?? "", currency })}</DialogDescription>
           </DialogHeader>
           <Field>
-            <FieldLabel htmlFor="quota-input">{t("keys.quotaInputLabel")}</FieldLabel>
+            <FieldLabel htmlFor="quota-input">{t("keys.quotaInputLabel", { currency })}</FieldLabel>
             <FieldContent>
               <Input
                 id="quota-input"

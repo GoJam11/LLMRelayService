@@ -69,6 +69,8 @@ export default {
     loggingOut: "退出中...",
     logout: "退出",
     live: "实时",
+    currencyLabel: "显示货币",
+    currencyRateHint: "参考汇率：1 USD ≈ ¥{{rate}} CNY",
   },
 
   // ── Session / Login ──
@@ -840,8 +842,8 @@ export default {
     quotaExhausted: "已用完",
     manageQuota: "额度",
     manageQuotaDialogTitle: "设置费用额度",
-    manageQuotaDialogDesc: "为「{{name}}」配置累计费用上限，单位为美元。留空则不限制。",
-    quotaInputLabel: "费用上限（美元）",
+    manageQuotaDialogDesc: "为「{{name}}」配置累计费用上限，单位为 {{currency}}。留空则不限制。",
+    quotaInputLabel: "费用上限（{{currency}}）",
     quotaInputPlaceholder: "留空表示不限制",
     quotaInputHint: "当前已用 {{used}}",
     createQuotaHint: "分发前可直接设置额度，留空则这个 key 不限量。",

@@ -11,6 +11,7 @@ import {
   formatPercent,
   formatTime,
 } from "@/features/dashboard/utils"
+import { useCurrency } from "@/lib/currency"
 
 const DONUT_PALETTE = [
   "var(--chart-1)",
@@ -45,6 +46,7 @@ export function DashboardPage({
   onNavigateToLogs: () => void
 }) {
   const { t } = useTranslation()
+  useCurrency()
   const { overview, stats, requests, rangeFilter } = useDashboardStats(onUnauthorized)
 
   const total = overview?.total ?? 0

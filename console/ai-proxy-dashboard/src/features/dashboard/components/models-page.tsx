@@ -44,6 +44,12 @@ import {
 } from "@/components/ui/table"
 import { fetchModels, testProvider, updateModelMetadata } from "@/features/dashboard/api"
 import type { ConsoleModelPricing, GatewayModel, TestProviderResult } from "@/features/dashboard/types"
+import {
+  convertDisplayAmountToUsd,
+  convertUsdToDisplayAmount,
+  getCurrencySymbol,
+  useCurrency,
+} from "@/lib/currency"
 
 function formatContext(context?: number) {
   if (!context) return "--"
@@ -53,10 +59,12 @@ function formatContext(context?: number) {
 
 function formatPrice(price?: number) {
   if (price === undefined || price === null) return "--"
-  // models.dev stores prices in USD per million tokens。缓存读单价常见 0.03 ~ 0.3，
-  // 固定两位小数会被抹成 $0.03/$0.00，这里对小于 1 的价格保留更多有效位。
-  if (price > 0 && price < 1) return `$${Number(price.toFixed(4))}`
-  return `$${price.toFixed(2)}`
+  // models.dev stores prices in USD per million tokens; convert to the display currency.
+  // 缓存读单价常见 0.03 ~ 0.3，固定两位小数会被抹成 $0.03/$0.00，这里对小于 1 的价格保留更多有效位。
+  const amount = convertUsdToDisplayAmount(price)
+  const symbol = getCurrencySymbol()
+  if (amount > 0 && amount < 1) return `${symbol}${Number(amount.toFixed(4))}`
+  return `${symbol}${amount.toFixed(2)}`
 }
 
 function ModelTable({
@@ -150,14 +158,19 @@ function numberToDraft(value: number | undefined): string {
   return value == null ? "" : String(value)
 }
 
+function priceToDraft(value: number | undefined): string {
+  if (value == null) return ""
+  return String(Number(convertUsdToDisplayAmount(value).toFixed(6)))
+}
+
 function createMetadataDraft(model: GatewayModel): ModelMetadataDraft {
   const pricing = model.override?.pricing ?? model.pricing
   return {
     context: numberToDraft(model.override?.context ?? model.context),
-    input: numberToDraft(pricing?.input),
-    output: numberToDraft(pricing?.output),
-    cacheRead: numberToDraft(pricing?.cache_read),
-    cacheWrite: numberToDraft(pricing?.cache_write),
+    input: priceToDraft(pricing?.input),
+    output: priceToDraft(pricing?.output),
+    cacheRead: priceToDraft(pricing?.cache_read),
+    cacheWrite: priceToDraft(pricing?.cache_write),
   }
 }
 
@@ -198,11 +211,12 @@ function buildPricingDraft(
   if (pricing.input == null || pricing.output == null) {
     throw new Error(t("models.customPricingRequired"))
   }
+  // 输入框按当前显示货币填写，提交前统一换算回后端计费使用的 USD。
   return {
-    ...(pricing.input != null ? { input: pricing.input } : {}),
-    ...(pricing.output != null ? { output: pricing.output } : {}),
-    ...(pricing.cache_read != null ? { cache_read: pricing.cache_read } : {}),
-    ...(pricing.cache_write != null ? { cache_write: pricing.cache_write } : {}),
+    ...(pricing.input != null ? { input: convertDisplayAmountToUsd(pricing.input) } : {}),
+    ...(pricing.output != null ? { output: convertDisplayAmountToUsd(pricing.output) } : {}),
+    ...(pricing.cache_read != null ? { cache_read: convertDisplayAmountToUsd(pricing.cache_read) } : {}),
+    ...(pricing.cache_write != null ? { cache_write: convertDisplayAmountToUsd(pricing.cache_write) } : {}),
   }
 }
 
@@ -233,6 +247,7 @@ export function ModelsPage({
   embedded?: boolean
 }) {
   const { t } = useTranslation()
+  useCurrency()
   const [openaiModels, setOpenaiModels] = useState<GatewayModel[] | null>(null)
   const [anthropicModels, setAntropicModels] = useState<GatewayModel[] | null>(null)
   const [error, setError] = useState("")

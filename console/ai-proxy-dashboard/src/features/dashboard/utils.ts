@@ -3,6 +3,11 @@ import type {
   RequestSortKey,
   SortDirection,
 } from "@/features/dashboard/types"
+import {
+  convertUsdToDisplayAmount,
+  getCurrencyState,
+  getCurrencySymbol,
+} from "@/lib/currency"
 
 export function formatTime(timestamp: number | null | undefined): string {
   if (!timestamp) return "--"
@@ -39,12 +44,21 @@ export function formatPercent(value: unknown): string {
   return `${numeric.toFixed(1)}%`
 }
 
+function toDisplayMoney(usd: number): { amount: number; symbol: string } {
+  const currencyState = getCurrencyState()
+  return {
+    amount: convertUsdToDisplayAmount(usd, currencyState),
+    symbol: getCurrencySymbol(currencyState.currency),
+  }
+}
+
 export function formatCost(value: unknown): string {
   const numeric = Number(value || 0)
   if (!Number.isFinite(numeric) || numeric < 0) return "--"
-  if (numeric === 0) return "$0.00"
-  if (numeric < 0.01) return `$${numeric.toFixed(4)}`
-  return `$${numeric.toFixed(2)}`
+  const { amount, symbol } = toDisplayMoney(numeric)
+  if (numeric === 0) return `${symbol}0.00`
+  if (numeric < 0.01) return `${symbol}${amount.toFixed(4)}`
+  return `${symbol}${amount.toFixed(2)}`
 }
 
 /**
@@ -54,15 +68,17 @@ export function formatCost(value: unknown): string {
 export function formatCostDetailed(value: unknown): string {
   const numeric = Number(value || 0)
   if (!Number.isFinite(numeric) || numeric < 0) return "--"
-  return `$${numeric.toFixed(6)}`
+  const { amount, symbol } = toDisplayMoney(numeric)
+  return `${symbol}${amount.toFixed(6)}`
 }
 
 export function formatPricePerMillion(value: unknown): string {
   const numeric = Number(value || 0)
   if (!Number.isFinite(numeric) || numeric < 0) return "--"
-  if (numeric === 0) return "$0.00 / 1M"
-  if (numeric < 0.01) return `$${numeric.toFixed(4)} / 1M`
-  return `$${numeric.toFixed(2)} / 1M`
+  const { amount, symbol } = toDisplayMoney(numeric)
+  if (numeric === 0) return `${symbol}0.00 / 1M`
+  if (numeric < 0.01) return `${symbol}${amount.toFixed(4)} / 1M`
+  return `${symbol}${amount.toFixed(2)} / 1M`
 }
 
 export function calculateOutputTokensPerSecond(
