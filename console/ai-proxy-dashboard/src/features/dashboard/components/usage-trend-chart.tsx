@@ -26,7 +26,7 @@ type MetricTab = "overview" | "tokens" | "cost" | "requests"
 export function UsageTrendChart({ points }: { points: ConsoleUsageTimeSeriesPoint[] }) {
   const { t } = useTranslation()
   useCurrency()
-  const [activeTab, setActiveTab] = useState<MetricTab>("overview")
+  const [activeTab, setActiveTab] = useState<MetricTab>("cost")
 
   const tokenChartConfig = {
     total_tokens: {
@@ -207,14 +207,14 @@ export function UsageTrendChart({ points }: { points: ConsoleUsageTimeSeriesPoin
       <div className="flex items-center justify-between">
         <Tabs value={activeTab} onValueChange={(v) => setActiveTab(v as MetricTab)}>
           <TabsList className="h-8 rounded-none bg-muted/60">
+            <TabsTrigger value="cost" className="text-xs px-2.5 h-6 rounded-none">
+              {t("chart.metricCost")}
+            </TabsTrigger>
             <TabsTrigger value="overview" className="text-xs px-2.5 h-6 rounded-none">
               {t("chart.overview")}
             </TabsTrigger>
             <TabsTrigger value="tokens" className="text-xs px-2.5 h-6 rounded-none">
               {t("chart.metricTokens")}
-            </TabsTrigger>
-            <TabsTrigger value="cost" className="text-xs px-2.5 h-6 rounded-none">
-              {t("chart.metricCost")}
             </TabsTrigger>
             <TabsTrigger value="requests" className="text-xs px-2.5 h-6 rounded-none">
               {t("chart.metricRequests")}
@@ -226,8 +226,8 @@ export function UsageTrendChart({ points }: { points: ConsoleUsageTimeSeriesPoin
       {/* 主图表区域 */}
       {activeTab === "overview" && (
         <div className="grid gap-4 xl:grid-cols-2">
-          {renderTokenChart()}
           {renderCostChart()}
+          {renderTokenChart()}
         </div>
       )}
       {activeTab === "tokens" && renderTokenChart("min-h-[300px]")}
