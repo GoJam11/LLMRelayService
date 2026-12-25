@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react"
-import { ArrowDown, ArrowUp, BarChart3, Download, Filter, MoveRight, X } from "lucide-react"
+import { ArrowDown, ArrowUp, BarChart3, Download, MoveRight, X } from "lucide-react"
 import { useTranslation } from "react-i18next"
 
 import { Badge } from "@/components/ui/badge"
@@ -13,17 +13,11 @@ import { formatCost, formatCount, formatPercent } from "@/features/dashboard/uti
 import { cn } from "@/lib/utils"
 import { convertUsdToDisplayAmount, useCurrency } from "@/lib/currency"
 
-const DONUT_PALETTE = [
-  "var(--chart-1)",
-  "var(--chart-2)",
-  "var(--chart-3)",
-  "var(--chart-4)",
-  "var(--chart-5)",
-]
-
 type Group = "clients" | "routes" | "models"
 type SortKey = "cost" | "requests" | "tokens" | "cacheRate"
 type SortDir = "asc" | "desc"
+
+const GROUP_ORDER: Group[] = ["routes", "clients", "models"]
 
 function compact(value: unknown): string {
   const n = Number(value ?? 0)
@@ -70,7 +64,7 @@ export function UsagePage({
 
   const { t } = useTranslation()
   useCurrency()
-  const [group, setGroup] = useState<Group>(initialClientFilter ? "clients" : "clients")
+  const [group, setGroup] = useState<Group>(initialClientFilter ? "clients" : "routes")
   const [sortKey, setSortKey] = useState<SortKey>("cost")
   const [sortDir, setSortDir] = useState<SortDir>("desc")
 
@@ -79,19 +73,21 @@ export function UsagePage({
       setSortDir((d) => (d === "desc" ? "asc" : "desc"))
     } else {
       setSortKey(key)
-      setSortDir(key === "cacheRate" ? "desc" : "desc")
+      setSortDir("desc")
     }
   }
 
-  const groupTabs: { key: Group; label: string }[] = [
-    { key: "clients", label: t("usage.byClient") },
-    { key: "routes", label: t("usage.byRoute") },
-    { key: "models", label: t("usage.byModel") },
-  ]
+  const groupLabel: Record<Group, string> = {
+    clients: t("usage.byClient"),
+    routes: t("usage.byRoute"),
+    models: t("usage.byModel"),
+  }
   const groupNoun =
     group === "clients" ? t("usage.nounClient") : group === "routes" ? t("usage.nounRoute") : t("usage.nounModel")
 
   const total = overview?.total ?? 0
+  const cacheCost = (overview?.total_cache_read_cost ?? 0) + (overview?.total_cache_write_cost ?? 0)
+  const cacheSaved = overview?.total_cost_savings ?? overview?.estimated_savings ?? 0
 
   const rows = useMemo(() => {
     const source: ConsoleStatsBucket[] =
@@ -99,13 +95,6 @@ export function UsagePage({
     const list = source ?? []
     const totalCost = list.reduce((s, r) => s + (r.total_cost ?? 0), 0)
     const maxCost = Math.max(...list.map((r) => r.total_cost ?? 0), 0)
-
-    // 颜色按费用排名固定分配，切换排序时环形图和表格仍能对得上
-    const costRank = new Map(
-      [...list]
-        .sort((a, b) => (b.total_cost ?? 0) - (a.total_cost ?? 0))
-        .map((r, i) => [r.key, i]),
-    )
 
     const valueOf = (r: ConsoleStatsBucket) => {
       if (sortKey === "requests") return r.requests ?? 0
@@ -124,10 +113,7 @@ export function UsagePage({
       return {
         key: r.key,
         name: r.label || r.key,
-        color: DONUT_PALETTE[(costRank.get(r.key) ?? 0) % DONUT_PALETTE.length],
         requests: r.requests,
-        input: r.total_input_tokens ?? 0,
-        output: r.total_output_tokens ?? 0,
         tokens: r.total_tokens ?? (r.total_input_tokens ?? 0) + (r.total_output_tokens ?? 0),
         cacheRate: cacheRateOf(r),
         cost,
@@ -137,31 +123,16 @@ export function UsagePage({
     })
   }, [group, stats, sortKey, sortDir])
 
-  const donutGradient = useMemo(() => {
-    const top = [...rows].sort((a, b) => b.cost - a.cost).slice(0, 5)
-    const covered = top.reduce((s, r) => s + r.share, 0)
-    if (!top.length || covered <= 0) return "var(--muted)"
-    let acc = 0
-    const segs = top.map((s) => {
-      const start = acc
-      acc += s.share
-      return `${s.color} ${start}% ${Math.min(acc, 100)}%`
-    })
-    if (acc < 100) segs.push(`var(--muted) ${acc}% 100%`)
-    return `conic-gradient(${segs.join(", ")})`
-  }, [rows])
-
   const handleExportCsv = () => {
-    const header = ["name", "requests", "input", "output", "cache_rate", "cost", "cost_share"]
+    const header = ["name", "cost", "cost_share", "requests", "tokens", "cache_rate"]
     const lines = rows.map((r) =>
       [
         r.name,
-        r.requests,
-        r.input,
-        r.output,
-        `${r.cacheRate.toFixed(1)}%`,
         Number(convertUsdToDisplayAmount(r.cost).toFixed(6)),
         `${r.share.toFixed(2)}%`,
+        r.requests,
+        r.tokens,
+        `${r.cacheRate.toFixed(1)}%`,
       ].join(","),
     )
     const blob = new Blob([[header.join(","), ...lines].join("\n")], { type: "text/csv" })
@@ -191,6 +162,9 @@ export function UsagePage({
   }
 
   const hasActiveFilters = Boolean(clientFilter || routeFilter || modelFilter)
+  const scopeLabel = hasActiveFilters
+    ? [clientFilter, routeFilter, modelFilter].filter(Boolean).join(" · ")
+    : t("usage.allScopes")
 
   const sortIcon = (key: SortKey) => {
     if (sortKey !== key) return null
@@ -202,7 +176,7 @@ export function UsagePage({
       type="button"
       onClick={() => toggleSort(key)}
       className={cn(
-        "inline-flex items-center gap-1 text-left uppercase tracking-wide transition-colors hover:text-foreground",
+        "inline-flex items-center gap-1 uppercase tracking-wide transition-colors hover:text-foreground",
         sortKey === key && "text-foreground",
       )}
     >
@@ -211,9 +185,12 @@ export function UsagePage({
     </button>
   )
 
+  const tableCols =
+    "grid-cols-[minmax(0,1.4fr)_minmax(200px,230px)_70px_80px_80px_72px]"
+
   return (
-    <div className="flex flex-col gap-6">
-      {/* 规范 PageHeader */}
+    <div className="flex flex-col gap-4">
+      {/* 头部：标题 + 时间范围 + 操作 */}
       <PageHeader
         icon={BarChart3}
         title={t("usage.title")}
@@ -235,6 +212,69 @@ export function UsagePage({
           </div>
         }
       />
+
+      {/* Hero：费用合计是主角，其余指标退到右侧 */}
+      <div className="grid grid-cols-1 gap-5 rounded-xl border border-border bg-card px-5 py-4 lg:grid-cols-[1.2fr_1fr] lg:items-center">
+        <div>
+          <div className="text-xs text-muted-foreground">{t("usage.summaryCost")}</div>
+          <div className="mt-0.5 font-mono text-[40px] font-semibold leading-tight tracking-[-0.02em] text-foreground">
+            {formatCost(overview?.total_cost)}
+          </div>
+          <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+            <span>
+              {t("usage.inputCol")}{" "}
+              <b className="font-mono font-semibold text-foreground">{formatCost(overview?.total_input_cost)}</b>
+            </span>
+            <span>
+              {t("usage.outputCol")}{" "}
+              <b className="font-mono font-semibold text-foreground">{formatCost(overview?.total_output_cost)}</b>
+            </span>
+            <span>
+              {t("usage.cacheRW")}{" "}
+              <b className="font-mono font-semibold text-foreground">{formatCost(cacheCost)}</b>
+            </span>
+            <span>
+              {t("usage.cacheSaved")}{" "}
+              <b className="font-mono font-semibold text-foreground">{formatCost(cacheSaved)}</b>
+            </span>
+          </div>
+        </div>
+        <div className="grid grid-cols-3 gap-2 border-t border-border pt-3 lg:border-l lg:border-t-0 lg:pl-5 lg:pt-0">
+          {[
+            { label: t("usage.summaryReqs"), value: formatCount(total) },
+            { label: t("usage.summaryTokens"), value: compact(overview?.total_tokens) },
+            { label: t("usage.summaryCache"), value: formatPercent(overview?.hit_rate) },
+          ].map((s) => (
+            <div key={s.label}>
+              <div className="text-[11px] text-muted-foreground">{s.label}</div>
+              <div className="mt-0.5 font-mono text-[17px] font-semibold text-foreground">{s.value}</div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* 维度切换 + 操作提示 */}
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="inline-flex rounded-lg border border-border bg-muted/40 p-0.5">
+          {GROUP_ORDER.map((g) => (
+            <button
+              key={g}
+              type="button"
+              aria-pressed={group === g}
+              onClick={() => setGroup(g)}
+              className={cn(
+                "rounded-md px-3.5 py-1 text-[13px] transition-colors",
+                group === g
+                  ? "bg-card font-semibold text-foreground shadow-sm"
+                  : "font-medium text-muted-foreground hover:text-foreground",
+              )}
+            >
+              {groupLabel[g]}
+            </button>
+          ))}
+        </div>
+        <span className="text-xs text-muted-foreground">{t("usage.hint")}</span>
+      </div>
 
       {/* 激活的下钻筛选提示 */}
       {hasActiveFilters && (
@@ -283,145 +323,69 @@ export function UsagePage({
         </div>
       )}
 
-      {/* Summary stat strip：费用放第一位 */}
-      <div className="grid grid-cols-2 gap-px overflow-hidden rounded-none border border-border bg-border sm:grid-cols-2 lg:grid-cols-4">
-        {[
-          { label: t("usage.summaryCost"), value: formatCost(overview?.total_cost), primary: true },
-          { label: t("usage.summaryReqs"), value: formatCount(total) },
-          { label: t("usage.summaryTokens"), value: compact(overview?.total_tokens) },
-          { label: t("usage.summaryCache"), value: formatPercent(overview?.hit_rate), accent: true },
-        ].map((s) => (
-          <div key={s.label} className={cn("bg-card px-5 py-4", s.primary && "bg-primary/[0.04]")}>
-            <div className="text-xs text-muted-foreground">{s.label}</div>
-            <div
-              className={cn(
-                "mt-2 font-mono font-medium tracking-[-0.02em]",
-                s.primary ? "text-[30px]" : "text-[24px]",
-              )}
-              style={s.primary || s.accent ? { color: "var(--primary)" } : undefined}
-            >
-              {s.value}
-            </div>
-          </div>
-        ))}
-      </div>
-
-      {/* Group tabs */}
-      <div className="flex border-b border-border">
-        {groupTabs.map((g) => (
-          <button
-            key={g.key}
-            type="button"
-            onClick={() => setGroup(g.key)}
-            className={cn(
-              "mr-6 border-b-2 py-2.5 text-[13px] transition-colors rounded-none",
-              group === g.key
-                ? "border-primary font-semibold text-foreground"
-                : "border-transparent font-medium text-muted-foreground hover:text-foreground",
-            )}
-          >
-            {g.label}
-          </button>
-        ))}
-      </div>
-
-      {/* Chart + donut */}
-      <div className="grid grid-cols-1 gap-6 xl:grid-cols-[1.5fr_1fr]">
-        <div className="xl:border-r xl:border-border xl:pr-6">
-          <div className="mb-4 text-sm font-bold">{t("usage.trendStackTitle")}</div>
-          <UsageTrendChart points={timeseries} />
-        </div>
-        <div>
-          <div className="mb-4 text-sm font-bold">
-            {groupNoun}
-            {t("usage.shareTitle")}
-          </div>
-          <div className="flex flex-col items-center gap-5">
-            <div className="relative h-32 w-32 rounded-full" style={{ background: donutGradient }}>
-              <div className="absolute inset-7 flex flex-col items-center justify-center rounded-full bg-card">
-                <div className="font-mono text-xl font-medium">{rows.length}</div>
-                <div className="text-[10px] text-muted-foreground">
-                  {t("usage.groupCountUnit", { noun: groupNoun })}
-                </div>
-              </div>
-            </div>
-            <div className="flex w-full flex-col gap-2.5 text-[12.5px]">
-              {[...rows]
-                .sort((a, b) => b.cost - a.cost)
-                .slice(0, 5)
-                .map((r) => (
-                  <div key={r.key} className="flex items-center gap-2.5">
-                    <span className="h-2.5 w-2.5 shrink-0 rounded-[3px]" style={{ background: r.color }} />
-                    <span className="truncate">{r.name}</span>
-                    <span className="ml-auto shrink-0 font-mono text-muted-foreground">
-                      {formatShare(r.share)}
-                    </span>
-                  </div>
-                ))}
-              {rows.length === 0 ? (
-                <div className="py-2 text-center text-xs text-muted-foreground">{t("common.noData")}</div>
-              ) : null}
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Breakdown table */}
-      <div className="border-t border-border">
-        <div className="grid grid-cols-[1.4fr_80px_75px_75px_70px_150px_70px_84px] items-center gap-2 border-b border-border py-3 text-[10.5px] font-semibold text-muted-foreground">
-          <span className="uppercase tracking-wide">{groupNoun}</span>
-          <span>{sortableHeader("requests", t("usage.reqCount"))}</span>
-          <span>{t("usage.inputCol")}</span>
-          <span>{t("usage.outputCol")}</span>
-          <span>{sortableHeader("cacheRate", t("usage.cacheRate"))}</span>
-          <span>{sortableHeader("cost", t("usage.costCol"))}</span>
-          <span className="uppercase tracking-wide">{t("usage.shareCol")}</span>
-          <span className="text-right">操作</span>
+      {/* 费用明细表：首屏主体 */}
+      <div className="overflow-hidden rounded-xl border border-border bg-card">
+        <div
+          className={cn(
+            "grid items-center gap-3 border-b border-border px-4 py-2.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground",
+            tableCols,
+          )}
+        >
+          <span>{groupNoun}</span>
+          <span className="flex justify-end">{sortableHeader("cost", t("usage.costCol"))}</span>
+          <span className="text-right">{t("usage.shareCol")}</span>
+          <span className="flex justify-end">{sortableHeader("requests", t("usage.reqCount"))}</span>
+          <span className="flex justify-end">{sortableHeader("tokens", t("usage.tokenCol"))}</span>
+          <span className="flex justify-end">{sortableHeader("cacheRate", t("usage.cacheRate"))}</span>
         </div>
         {rows.length > 0 ? (
           rows.map((r) => {
             const isFiltered = isCurrentItemFiltered(r.key)
+            const isTop = r.share >= 50
             return (
               <div
                 key={r.key}
                 onClick={() => handleFilterByItem(r.key)}
                 className={cn(
-                  "grid cursor-pointer grid-cols-[1.4fr_80px_75px_75px_70px_150px_70px_84px] items-center gap-2 border-b border-border/60 py-2.5 text-[12.5px] transition-colors hover:bg-muted/40",
+                  "grid cursor-pointer items-center gap-3 border-b border-border/50 px-4 py-3 text-[13px] transition-colors last:border-b-0 hover:bg-muted/40",
+                  tableCols,
                   isFiltered && "bg-accent/40 hover:bg-accent/40",
                 )}
               >
-                <span className="flex items-center gap-2 font-semibold min-w-0">
-                  <span className="h-2.5 w-2.5 shrink-0 rounded-[3px]" style={{ background: r.color }} />
+                <span className="flex min-w-0 items-center gap-2 font-semibold">
+                  <span className="h-2 w-2 shrink-0 rounded-full bg-primary" />
                   <span className="truncate">{r.name}</span>
+                  {isFiltered && (
+                    <span className="shrink-0 text-[10px] font-medium text-primary">{t("usage.filtered")}</span>
+                  )}
                 </span>
-                <span className="font-mono text-muted-foreground">{formatCount(r.requests)}</span>
-                <span className="font-mono text-muted-foreground">{compact(r.input)}</span>
-                <span className="font-mono text-muted-foreground">{compact(r.output)}</span>
-                <span className="font-mono text-muted-foreground">{r.cacheRate.toFixed(0)}%</span>
-                <span className="relative flex items-center">
+                <span className="flex items-center justify-end gap-2.5">
                   <span
-                    aria-hidden
-                    className="absolute left-0 top-1/2 h-4 -translate-y-1/2 bg-primary/15"
-                    style={{ width: `${r.costBar}%` }}
-                  />
-                  <span className="relative font-mono font-semibold text-foreground">{formatCost(r.cost)}</span>
-                </span>
-                <span className="font-mono font-semibold text-primary">{formatShare(r.share)}</span>
-                <div className="flex justify-end">
-                  <Button
-                    type="button"
-                    variant={isFiltered ? "secondary" : "ghost"}
-                    size="xs"
-                    onClick={(event) => {
-                      event.stopPropagation()
-                      handleFilterByItem(r.key)
-                    }}
-                    className="h-6 rounded-none text-xs px-1.5"
+                    className={cn(
+                      "min-w-[64px] text-right font-mono text-sm font-bold",
+                      r.cost > 0 ? "text-foreground" : "font-medium text-muted-foreground",
+                    )}
                   >
-                    <Filter data-icon="inline-start" className="h-3 w-3" />
-                    {isFiltered ? "已筛选" : t("usage.filterByItem")}
-                  </Button>
-                </div>
+                    {formatCost(r.cost)}
+                  </span>
+                  <span className="h-2 w-[100px] shrink-0 overflow-hidden rounded-full bg-muted">
+                    <span
+                      className={cn("block h-full rounded-full", isTop ? "bg-primary" : "bg-primary/60")}
+                      style={{ width: `${r.costBar}%` }}
+                    />
+                  </span>
+                </span>
+                <span
+                  className={cn(
+                    "text-right font-mono",
+                    isTop ? "font-semibold text-foreground" : "text-muted-foreground",
+                  )}
+                >
+                  {formatShare(r.share)}
+                </span>
+                <span className="text-right font-mono text-xs text-muted-foreground">{formatCount(r.requests)}</span>
+                <span className="text-right font-mono text-xs text-muted-foreground">{compact(r.tokens)}</span>
+                <span className="text-right font-mono text-xs text-muted-foreground">{r.cacheRate.toFixed(0)}%</span>
               </div>
             )
           })
@@ -429,6 +393,9 @@ export function UsagePage({
           <div className="py-8 text-center text-xs text-muted-foreground">{t("common.noData")}</div>
         )}
       </div>
+
+      {/* 趋势下沉到表格之后 */}
+      <UsageTrendChart points={timeseries} scopeLabel={scopeLabel} />
     </div>
   )
 }
