@@ -101,7 +101,7 @@ export function LoginView({
         </div>
         <div className="mt-auto flex justify-between pt-10 text-xs text-[#6f8688]">
           <span>Bun + Hono · 轻量中继</span>
-          <span className="font-mono">v1.0 · MIT</span>
+          <span className="font-mono">v1.0 · MITNC-1.0</span>
         </div>
       </div>
 
@@ -197,7 +197,7 @@ export function LoginView({
         </div>
         <div className="flex justify-between border-t border-border px-10 py-4 text-[11.5px] text-muted-foreground">
           <span>单一管理员账户</span>
-          <span className="font-mono">MIT License</span>
+          <span className="font-mono">MITNC-1.0 License</span>
         </div>
       </div>
     </main>

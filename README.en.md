@@ -4,7 +4,7 @@
 
 [简体中文](README.md) | **English**
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
 [![Bun](https://img.shields.io/badge/runtime-Bun-black)](https://bun.sh)
 [![TypeScript](https://img.shields.io/badge/language-TypeScript-blue)](https://www.typescriptlang.org)
 [![Docker Image](https://img.shields.io/badge/ghcr.io-gojam11%2Fllmrelayservice-blue?logo=docker)](https://github.com/GoJam11/LLMRelayService/pkgs/container/llmrelayservice)
@@ -346,7 +346,7 @@ All endpoints require `Authorization: Bearer $GATEWAY_API_KEY`:
 
 ## License
 
-Released under the [MIT](LICENSE) License. Issues and pull requests are warmly welcomed!  
+Released under the [MITNC-1.0](LICENSE) License (MIT + No Claude). Issues and pull requests are warmly welcomed!  
 Community discussion: [linux.do Thread](https://linux.do/t/topic/2056392)
 
 ## Star History

@@ -1,6 +1,7 @@
 {
   "name": "llm-relay",
   "version": "0.0.0",
+  "license": "SEE LICENSE IN LICENSE",
   "workspaces": [
     "console/ai-proxy-dashboard"
   ],

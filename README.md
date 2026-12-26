@@ -4,7 +4,7 @@
 
 **简体中文** | [English](README.en.md)
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
 [![Bun](https://img.shields.io/badge/runtime-Bun-black)](https://bun.sh)
 [![TypeScript](https://img.shields.io/badge/language-TypeScript-blue)](https://www.typescriptlang.org)
 [![Docker Image](https://img.shields.io/badge/ghcr.io-gojam11%2Fllmrelayservice-blue?logo=docker)](https://github.com/GoJam11/LLMRelayService/pkgs/container/llmrelayservice)
@@ -345,7 +345,7 @@ LRS 提供标准且全面的 Headless 管理接口（`/api/v1/*`），支持通�
 
 ## License
 
-本项目基于 [MIT](LICENSE) 协议开源。欢迎提交 Issue 与 Pull Request！  
+本项目基于 [MITNC-1.0](LICENSE)（MIT + No Claude）协议开源。欢迎提交 Issue 与 Pull Request！  
 社区交流与使用讨论：[linux.do 专帖](https://linux.do/t/topic/2056392)
 
 ## Star History
