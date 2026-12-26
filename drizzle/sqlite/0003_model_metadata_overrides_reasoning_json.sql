@@ -1,0 +1,1 @@
+ALTER TABLE `model_metadata_overrides` ADD `reasoning_json` text;
