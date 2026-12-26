@@ -13,6 +13,24 @@ jobs:
       contents: read
       id-token: write
 
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: ai_proxy_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/ai_proxy_test
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -42,6 +60,10 @@ jobs:
 
       - name: Typecheck and build CLI
         run: bun run typecheck:cli && bun run build:cli
+
+      - name: Migrate test database
+        run: |
+          DATABASE_URL="$TEST_DATABASE_URL" bun -e "import { runMigrations } from './src/db/migrate'; const r = await runMigrations(); if (r.state !== 'success') { console.error(r); process.exit(1); }"
 
       - name: Run CLI tests and smoke test
         run: |
