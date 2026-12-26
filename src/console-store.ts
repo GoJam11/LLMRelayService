@@ -6,11 +6,12 @@ import { getDatabaseUrl, getDbDriver } from './db/config';
 import { isTrustedTestDatabaseUrl } from './db/test-database';
 
 import { consoleRequests, consoleApiKeys } from './db/schema';
-import { eq, desc, asc, and, or, sql, count, gte, lte, isNotNull, isNull, like, notInArray, type SQL } from 'drizzle-orm';
+import { eq, desc, asc, and, or, sql, count, gte, lte, isNotNull, isNull, like, notInArray, inArray, type SQL } from 'drizzle-orm';
 import { elapsedPerfMs, getMaxPerfPhase, nowPerfMs, shouldLogBackgroundPerf } from './perf-detail';
 import { recordBackgroundPerfSample } from './perf-monitor';
 import { getModelOverrideKey, listModelMetadataOverrides, type ModelMetadataOverride } from './model-metadata-overrides';
 import { usdCostToChargeMicrousd } from './api-key-quota';
+import { getRequestDetailStorageSettings, type RequestDetailStorageUsage } from './gateway-request-detail-storage';
 
 export type UpstreamTypeForConsole = 'anthropic' | 'openai';
 
@@ -1496,6 +1497,181 @@ async function mapRow(row: ConsoleRequestRow): Promise<StoredConsoleRequest> {
 const CLEANUP_INTERVAL_MS = 60_000;
 let lastCleanupAt = 0;
 let cleanupRunning = false;
+let detailPruneRunning = false;
+
+function getDetailBytesSql() {
+  if (getDbDriver() === 'sqlite') {
+    return sql<number>`(
+      COALESCE(length(CAST(${consoleRequests.originalPayload} AS BLOB)), 0)
+      + COALESCE(length(CAST(${consoleRequests.forwardedPayload} AS BLOB)), 0)
+      + COALESCE(length(CAST(${consoleRequests.responsePayload} AS BLOB)), 0)
+      + COALESCE(length(CAST(${consoleRequests.originalHeadersJson} AS BLOB)), 0)
+      + COALESCE(length(CAST(${consoleRequests.forwardHeadersJson} AS BLOB)), 0)
+      + COALESCE(length(CAST(${consoleRequests.responseHeadersJson} AS BLOB)), 0)
+    )`;
+  }
+  return sql<number>`(
+    COALESCE(pg_column_size(${consoleRequests.originalPayload}), 0)
+    + COALESCE(pg_column_size(${consoleRequests.forwardedPayload}), 0)
+    + COALESCE(pg_column_size(${consoleRequests.responsePayload}), 0)
+    + COALESCE(pg_column_size(${consoleRequests.originalHeadersJson}), 0)
+    + COALESCE(pg_column_size(${consoleRequests.forwardHeadersJson}), 0)
+    + COALESCE(pg_column_size(${consoleRequests.responseHeadersJson}), 0)
+  )`;
+}
+
+function buildHasRequestDetailsCondition(): SQL {
+  return or(
+    isNotNull(consoleRequests.originalPayload),
+    isNotNull(consoleRequests.forwardedPayload),
+    isNotNull(consoleRequests.responsePayload),
+    isNotNull(consoleRequests.originalHeadersJson),
+    isNotNull(consoleRequests.forwardHeadersJson),
+    isNotNull(consoleRequests.responseHeadersJson),
+  )!;
+}
+
+export async function getRequestDetailStorageUsage(): Promise<RequestDetailStorageUsage> {
+  await consoleStoreReady;
+  const detailBytesExpr = getDetailBytesSql();
+  const hasDetails = buildHasRequestDetailsCondition();
+
+  const [row] = await db
+    .select({
+      currentDetailBytes: sql<number>`COALESCE(SUM(${detailBytesExpr}), 0)`,
+      rowsWithDetails: sql<number>`COALESCE(SUM(CASE WHEN ${hasDetails} THEN 1 ELSE 0 END), 0)`,
+      totalRows: count(),
+    })
+    .from(consoleRequests);
+
+  let tableTotalBytes: number | null = null;
+  if (getDbDriver() !== 'sqlite') {
+    try {
+      const sizeResult = await db.execute(
+        sql`SELECT pg_total_relation_size('console_requests')::bigint AS total_bytes`,
+      ) as unknown as Array<{ total_bytes?: number | string }> | { rows?: Array<{ total_bytes?: number | string }> };
+      const rows = Array.isArray(sizeResult) ? sizeResult : (sizeResult?.rows ?? []);
+      const parsed = Number(rows[0]?.total_bytes);
+      if (Number.isFinite(parsed) && parsed >= 0) {
+        tableTotalBytes = parsed;
+      }
+    } catch {
+      tableTotalBytes = null;
+    }
+  }
+
+  return {
+    currentDetailBytes: Math.max(0, Number(row?.currentDetailBytes ?? 0) || 0),
+    rowsWithDetails: Math.max(0, Number(row?.rowsWithDetails ?? 0) || 0),
+    totalRows: Math.max(0, Number(row?.totalRows ?? 0) || 0),
+    tableTotalBytes,
+  };
+}
+
+export async function pruneOldRequestDetails(options?: {
+  maxBytesOverride?: number;
+  drainAll?: boolean;
+  batchSize?: number;
+}): Promise<{ prunedRows: number; freedBytes: number; remainingBytes: number }> {
+  if (detailPruneRunning) {
+    const usage = await getRequestDetailStorageUsage();
+    return { prunedRows: 0, freedBytes: 0, remainingBytes: usage.currentDetailBytes };
+  }
+
+  detailPruneRunning = true;
+  try {
+    await consoleStoreReady;
+    const maxDetailBytes = options?.maxBytesOverride
+      ?? (await getRequestDetailStorageSettings()).maxDetailBytes;
+    const initialUsage = await getRequestDetailStorageUsage();
+
+    if (maxDetailBytes <= 0 || initialUsage.currentDetailBytes <= maxDetailBytes) {
+      return {
+        prunedRows: 0,
+        freedBytes: 0,
+        remainingBytes: initialUsage.currentDetailBytes,
+      };
+    }
+
+    const detailBytesExpr = getDetailBytesSql();
+    const hasDetails = buildHasRequestDetailsCondition();
+    const batchSize = Math.max(1, Math.min(2000, Math.trunc(options?.batchSize ?? 500)));
+    const maxBatches = options?.drainAll ? 1000 : 20;
+
+    let remainingBytes = initialUsage.currentDetailBytes;
+    let totalFreed = 0;
+    let totalPruned = 0;
+
+    for (let batch = 0; batch < maxBatches && remainingBytes > maxDetailBytes; batch += 1) {
+      const candidates = await db
+        .select({
+          requestId: consoleRequests.requestId,
+          detailBytes: detailBytesExpr,
+        })
+        .from(consoleRequests)
+        .where(hasDetails)
+        .orderBy(asc(consoleRequests.createdAt), asc(consoleRequests.requestId))
+        .limit(batchSize);
+
+      if (candidates.length === 0) break;
+
+      const targetIds: string[] = [];
+      let batchFreed = 0;
+      const bytesNeeded = remainingBytes - maxDetailBytes;
+
+      for (const candidate of candidates) {
+        if (targetIds.length > 0 && batchFreed >= bytesNeeded) break;
+        targetIds.push(candidate.requestId);
+        batchFreed += Math.max(0, Number(candidate.detailBytes ?? 0) || 0);
+      }
+
+      if (targetIds.length === 0) break;
+
+      await db
+        .update(consoleRequests)
+        .set({
+          originalPayload: null,
+          originalPayloadTruncated: 0,
+          forwardedPayload: null,
+          forwardedPayloadTruncated: 0,
+          originalHeadersJson: null,
+          forwardHeadersJson: null,
+          responseHeadersJson: null,
+          responsePayload: null,
+          responsePayloadTruncated: 0,
+          responsePayloadTruncationReason: null,
+        })
+        .where(inArray(consoleRequests.requestId, targetIds));
+
+      totalPruned += targetIds.length;
+      totalFreed += batchFreed;
+      remainingBytes = Math.max(0, remainingBytes - batchFreed);
+
+      if (targetIds.length < candidates.length && remainingBytes <= maxDetailBytes) {
+        break;
+      }
+    }
+
+    if (totalPruned > 0) {
+      const finalUsage = await getRequestDetailStorageUsage();
+      remainingBytes = finalUsage.currentDetailBytes;
+      console.log('[CONSOLE_DETAIL_PRUNE]', {
+        pruned_rows: totalPruned,
+        freed_bytes: totalFreed,
+        remaining_bytes: remainingBytes,
+        max_detail_bytes: maxDetailBytes,
+      });
+    }
+
+    return {
+      prunedRows: totalPruned,
+      freedBytes: totalFreed,
+      remainingBytes,
+    };
+  } finally {
+    detailPruneRunning = false;
+  }
+}
 
 async function cleanupOldRows(): Promise<void> {
   const now = Date.now();
@@ -1510,6 +1686,7 @@ async function cleanupOldRows(): Promise<void> {
 
     await db.delete(consoleRequests)
       .where(notInArray(consoleRequests.requestId, retainedRequestIds));
+    await pruneOldRequestDetails();
     lastCleanupAt = Date.now();
   } finally {
     cleanupRunning = false;
@@ -1754,6 +1931,7 @@ export async function saveConsoleResponse(record: ConsoleResponseSnapshotInput):
       pricingResult?.pricing ?? null,
       pricingResult?.upstreamType ?? 'anthropic',
     );
+    await cleanupOldRows();
     const dbTxMs = elapsedPerfMs(txStart);
     const totalMs = elapsedPerfMs(totalStart);
 

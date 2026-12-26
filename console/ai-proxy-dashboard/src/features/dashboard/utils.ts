@@ -19,7 +19,9 @@ export function formatBytes(bytes: number | null | undefined): string {
   if (!Number.isFinite(value) || value <= 0) return "0 B"
   if (value < 1024) return `${value} B`
   if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KB`
-  return `${(value / (1024 * 1024)).toFixed(1)} MB`
+  if (value < 1024 * 1024 * 1024) return `${(value / (1024 * 1024)).toFixed(1)} MB`
+  if (value < 1024 * 1024 * 1024 * 1024) return `${(value / (1024 * 1024 * 1024)).toFixed(2)} GB`
+  return `${(value / (1024 * 1024 * 1024 * 1024)).toFixed(2)} TB`
 }
 
 export function formatCount(value: unknown): string {

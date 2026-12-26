@@ -19,6 +19,9 @@ import type {
   ModelAliasMutationPayload,
   ProviderInfo,
   ProviderMutationPayload,
+  RequestDetailPrunePayload,
+  RequestDetailStorageSettings,
+  RequestDetailStorageSettingsPayload,
   UpdateModelMetadataPayload,
 } from "@/features/dashboard/types"
 
@@ -352,5 +355,25 @@ export function updateGatewayFailoverPolicy(
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
+  })
+}
+
+export function fetchRequestDetailStorageSettings(): Promise<RequestDetailStorageSettingsPayload> {
+  return requestJson("/__console/api/settings/storage")
+}
+
+export function updateRequestDetailStorageSettings(
+  payload: RequestDetailStorageSettings,
+): Promise<RequestDetailStorageSettingsPayload> {
+  return requestJson("/__console/api/settings/storage", {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  })
+}
+
+export function pruneRequestDetails(): Promise<RequestDetailPrunePayload> {
+  return requestJson("/__console/api/settings/storage/prune", {
+    method: "POST",
   })
 }

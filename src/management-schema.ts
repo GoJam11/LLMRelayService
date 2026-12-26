@@ -583,6 +583,52 @@ export const MANAGEMENT_COMPONENT_SCHEMAS: Record<string, JsonSchema> = {
       retryOnStatusRanges: { type: 'array', items: { type: 'string', enum: ['5xx'] } },
     },
   },
+  RequestDetailStorageUsage: {
+    type: 'object',
+    properties: {
+      currentDetailBytes: { type: 'integer', minimum: 0 },
+      rowsWithDetails: { type: 'integer', minimum: 0 },
+      totalRows: { type: 'integer', minimum: 0 },
+      tableTotalBytes: { type: ['integer', 'null'], minimum: 0 },
+    },
+    required: ['currentDetailBytes', 'rowsWithDetails', 'totalRows', 'tableTotalBytes'],
+  },
+  RequestDetailStorageSettings: {
+    type: 'object',
+    properties: {
+      maxDetailBytes: {
+        type: 'integer',
+        minimum: 0,
+        description: 'Max retained request detail bytes (payloads + headers). 0 disables byte-based pruning.',
+      },
+      defaults: { type: 'object', additionalProperties: true },
+      limits: { type: 'object', additionalProperties: true },
+      updatedAt: { type: ['integer', 'null'] },
+      usage: ref('RequestDetailStorageUsage'),
+    },
+    required: ['maxDetailBytes'],
+  },
+  RequestDetailStorageSettingsInput: {
+    type: 'object',
+    properties: {
+      maxDetailBytes: {
+        type: 'integer',
+        minimum: 0,
+        description: 'Max retained request detail bytes (0 = unlimited, or 100 MiB – 1 TiB).',
+      },
+    },
+    required: ['maxDetailBytes'],
+  },
+  RequestDetailPruneResult: {
+    type: 'object',
+    properties: {
+      prunedRows: { type: 'integer', minimum: 0 },
+      freedBytes: { type: 'integer', minimum: 0 },
+      remainingBytes: { type: 'integer', minimum: 0 },
+      usage: ref('RequestDetailStorageUsage'),
+    },
+    required: ['prunedRows', 'freedBytes', 'remainingBytes', 'usage'],
+  },
   RequestSummary: {
     type: 'object',
     properties: {
@@ -1178,6 +1224,45 @@ export const MANAGEMENT_OPERATIONS = [
     },
     responseSchema: dataEnvelope(ref('GatewayFailoverPolicy')),
     mcpAnnotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+  },
+  {
+    id: 'get_storage_settings',
+    tag: 'Settings',
+    method: 'GET',
+    path: '/settings/storage',
+    summary: 'Get request detail storage settings and usage',
+    description: 'Read the configured byte cap for stored request payloads/headers (default 10 GiB; 0 disables pruning) and live usage statistics.',
+    auth: true,
+    responseSchema: dataEnvelope(ref('RequestDetailStorageSettings')),
+    mcpAnnotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
+  },
+  {
+    id: 'update_storage_settings',
+    tag: 'Settings',
+    method: 'PATCH',
+    path: '/settings/storage',
+    summary: 'Update request detail storage limit',
+    description: 'Update the byte cap for stored request payloads/headers. Set to 0 for unlimited, or between 100 MiB and 1 TiB.',
+    auth: true,
+    requestBody: {
+      description: 'Maximum retained request detail bytes.',
+      required: true,
+      schema: ref('RequestDetailStorageSettingsInput'),
+      example: { maxDetailBytes: 10737418240 },
+    },
+    responseSchema: dataEnvelope(ref('RequestDetailStorageSettings')),
+    mcpAnnotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+  },
+  {
+    id: 'prune_request_details',
+    tag: 'Settings',
+    method: 'POST',
+    path: '/settings/storage/prune',
+    summary: 'Prune oldest request details down to storage limit',
+    description: 'Clear payload and header columns from the oldest requests until stored detail bytes are within the configured limit. Preserves all request rows and billing/token stats.',
+    auth: true,
+    responseSchema: dataEnvelope(ref('RequestDetailPruneResult')),
+    mcpAnnotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
   },
 
   // ── Observability ─────────────────────────────────────────────────────────

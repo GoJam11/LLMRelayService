@@ -24,7 +24,9 @@ import {
   getConsoleUsageStats,
   getMaxDebugRecords,
   getProviderHealthStatuses,
+  getRequestDetailStorageUsage,
   listConsoleRequests,
+  pruneOldRequestDetails,
   type ConsoleRequestDetailResult,
   type RequestSortKey,
   type SortDirection,
@@ -57,6 +59,10 @@ import {
 } from './provider-admin';
 import { getGatewayTimeoutSettings, updateGatewayTimeoutSettings } from './gateway-timeouts';
 import { getGatewayFailoverPolicy, updateGatewayFailoverPolicy } from './gateway-failover';
+import {
+  getRequestDetailStorageSettings,
+  updateRequestDetailStorageSettings,
+} from './gateway-request-detail-storage';
 import {
   MANAGEMENT_OPERATION_MAP,
   splitFlatArgsForOperation,
@@ -560,6 +566,39 @@ export const MANAGEMENT_HANDLERS: Record<ManagementOperationId, ManagementHandle
   update_failover_policy: async ({ body }) => {
     try {
       return { status: 200, body: { data: await updateGatewayFailoverPolicy(asObject(body) as any) } };
+    } catch (error) {
+      return { status: 400, body: { error: error instanceof Error ? error.message : String(error) } };
+    }
+  },
+
+  get_storage_settings: async () => {
+    const [settings, usage] = await Promise.all([
+      getRequestDetailStorageSettings(),
+      getRequestDetailStorageUsage(),
+    ]);
+    return { status: 200, body: { data: { ...settings, usage } } };
+  },
+
+  update_storage_settings: async ({ body }) => {
+    try {
+      const settings = await updateRequestDetailStorageSettings(asObject(body) as any);
+      if (settings.maxDetailBytes > 0) {
+        void pruneOldRequestDetails().catch((error) => {
+          console.warn('[CONSOLE_DETAIL_PRUNE_ERR]', error);
+        });
+      }
+      const usage = await getRequestDetailStorageUsage();
+      return { status: 200, body: { data: { ...settings, usage } } };
+    } catch (error) {
+      return { status: 400, body: { error: error instanceof Error ? error.message : String(error) } };
+    }
+  },
+
+  prune_request_details: async () => {
+    try {
+      const result = await pruneOldRequestDetails({ drainAll: true });
+      const usage = await getRequestDetailStorageUsage();
+      return { status: 200, body: { data: { ...result, usage } } };
     } catch (error) {
       return { status: 400, body: { error: error instanceof Error ? error.message : String(error) } };
     }

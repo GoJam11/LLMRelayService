@@ -80,6 +80,7 @@ Commands:
 
   settings timeouts [get|set] [--data <json|@file>]
   settings failover [get|set] [--data <json|@file>]
+  settings storage [get|set|prune] [--data <json|@file>]
 
   logs list [--limit N] [--offset N] [--range 24h] [--status success|error] [--route <ch>] [--model <id>] [--search <q>]
   logs get <requestId> [--max-payload-chars N]
@@ -748,7 +749,24 @@ export async function runCli(
         return 0;
       }
 
-      throw new UsageError(`Unknown settings subcommand: ${sub ?? '(missing)'} (use timeouts or failover)`);
+      if (sub === 'storage') {
+        if (arg1 === 'set') {
+          const dataRaw = requireArg(getStringFlag(flags, 'data'), '--data');
+          const res = await client.callOperation('update_storage_settings', { body: parseJsonInput(dataRaw) });
+          out(res);
+          return 0;
+        }
+        if (arg1 === 'prune') {
+          const res = await client.callOperation('prune_request_details');
+          out(res);
+          return 0;
+        }
+        const res = await client.callOperation('get_storage_settings');
+        out(res);
+        return 0;
+      }
+
+      throw new UsageError(`Unknown settings subcommand: ${sub ?? '(missing)'} (use timeouts, failover, or storage)`);
     }
 
     // ── logs / stats / filters ──────────────────────────────────────────────

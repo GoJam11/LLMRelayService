@@ -4,7 +4,7 @@ import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { existsSync, statSync } from 'node:fs';
 import { extname, resolve } from 'node:path';
 import { createProvider, deleteProvider, ensureProviderConfigsLoaded, getProviderInfo, getProviders, refreshRoutingConfigCache, resolveRoute, toggleProvider, updateProvider } from './config';
-import { getConsoleRequest, listConsoleRequests, getProviderHealthStatuses, getConsoleUsageStats, getConsoleFilterOptions, getMaxDebugRecords, type RequestSortKey, type SortDirection } from './console-store';
+import { getConsoleRequest, listConsoleRequests, getProviderHealthStatuses, getConsoleUsageStats, getConsoleFilterOptions, getMaxDebugRecords, getRequestDetailStorageUsage, pruneOldRequestDetails, type RequestSortKey, type SortDirection } from './console-store';
 import { createManagedApiKey, deleteManagedApiKey, getManagedApiKey, listManagedApiKeys, renameManagedApiKey, setApiKeyAllowedModels, setApiKeyCostQuota } from './api-keys';
 import { parseApiKeyCostQuotaLimit } from './api-key-quota';
 import { createModelAlias, deleteModelAlias, listModelAliases, toggleModelAlias, updateModelAlias } from './console-model-alias-store';
@@ -18,6 +18,7 @@ import {
 } from './provider-admin';
 import { getGatewayTimeoutSettings, updateGatewayTimeoutSettings } from './gateway-timeouts';
 import { getGatewayFailoverPolicy, updateGatewayFailoverPolicy } from './gateway-failover';
+import { getRequestDetailStorageSettings, updateRequestDetailStorageSettings } from './gateway-request-detail-storage';
 
 const CONSOLE_COOKIE_NAME = 'CONSOLE_COOKIE_NAME';
 const CONSOLE_UI_DIST_DIR = resolve(import.meta.dir, '..', 'dist', 'frontend');
@@ -522,6 +523,61 @@ export function registerConsoleRoutes(app: Hono<any>): void {
     try {
       const policy = await updateGatewayFailoverPolicy(payload as any);
       return c.json({ ok: true, ...policy });
+    } catch (error) {
+      return c.json({ error: error instanceof Error ? error.message : String(error) }, 400);
+    }
+  });
+
+  app.get('/__console/api/settings/storage', async (c) => {
+    if (!isPasswordConfigured()) {
+      return c.json({ error: 'GATEWAY_API_KEY 未设置' }, 503);
+    }
+    if (!isAuthenticated(c)) {
+      return c.json({ error: '未授权' }, 401);
+    }
+
+    const [settings, usage] = await Promise.all([
+      getRequestDetailStorageSettings(),
+      getRequestDetailStorageUsage(),
+    ]);
+    return c.json({ ok: true, ...settings, usage });
+  });
+
+  app.patch('/__console/api/settings/storage', async (c) => {
+    if (!isPasswordConfigured()) {
+      return c.json({ error: 'GATEWAY_API_KEY 未设置' }, 503);
+    }
+    if (!isAuthenticated(c)) {
+      return c.json({ error: '未授权' }, 401);
+    }
+
+    const payload = await c.req.json().catch(() => ({}));
+    try {
+      const settings = await updateRequestDetailStorageSettings(payload as any);
+      if (settings.maxDetailBytes > 0) {
+        void pruneOldRequestDetails().catch((error) => {
+          console.warn('[CONSOLE_DETAIL_PRUNE_ERR]', error);
+        });
+      }
+      const usage = await getRequestDetailStorageUsage();
+      return c.json({ ok: true, ...settings, usage });
+    } catch (error) {
+      return c.json({ error: error instanceof Error ? error.message : String(error) }, 400);
+    }
+  });
+
+  app.post('/__console/api/settings/storage/prune', async (c) => {
+    if (!isPasswordConfigured()) {
+      return c.json({ error: 'GATEWAY_API_KEY 未设置' }, 503);
+    }
+    if (!isAuthenticated(c)) {
+      return c.json({ error: '未授权' }, 401);
+    }
+
+    try {
+      const result = await pruneOldRequestDetails({ drainAll: true });
+      const usage = await getRequestDetailStorageUsage();
+      return c.json({ ok: true, ...result, usage });
     } catch (error) {
       return c.json({ error: error instanceof Error ? error.message : String(error) }, 400);
     }

@@ -441,3 +441,37 @@ export type GatewayFailoverPolicyPayload = GatewayFailoverPolicy & {
   }
   updatedAt: number | null
 }
+
+export type RequestDetailStorageLimit = {
+  minBytes: number
+  minPositiveBytes: number
+  maxBytes: number
+  allowZero: true
+}
+
+export type RequestDetailStorageUsage = {
+  currentDetailBytes: number
+  rowsWithDetails: number
+  totalRows: number
+  tableTotalBytes: number | null
+}
+
+export type RequestDetailStorageSettings = {
+  maxDetailBytes: number
+}
+
+export type RequestDetailStorageSettingsPayload = RequestDetailStorageSettings & {
+  ok: boolean
+  defaults: RequestDetailStorageSettings
+  limits: RequestDetailStorageLimit
+  updatedAt: number | null
+  usage?: RequestDetailStorageUsage
+}
+
+export type RequestDetailPrunePayload = {
+  ok: boolean
+  prunedRows: number
+  freedBytes: number
+  remainingBytes: number
+  usage: RequestDetailStorageUsage
+}

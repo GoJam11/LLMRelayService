@@ -1,14 +1,61 @@
 import { useEffect, useRef, useState } from "react"
-import { Clock, Database, Globe, Loader2, Palette, RefreshCw, Save } from "lucide-react"
+import { Clock, Database, Globe, Loader2, Palette, RefreshCw, Save, Trash2 } from "lucide-react"
 import { useTranslation } from "react-i18next"
 
+import { ConfirmDialog } from "@/components/patterns"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
 import { cn } from "@/lib/utils"
-import { fetchGatewayTimeoutSettings, updateGatewayTimeoutSettings } from "@/features/dashboard/api"
-import type { GatewayTimeoutSettingsPayload, TimeoutLimit } from "@/features/dashboard/types"
+import {
+  fetchGatewayTimeoutSettings,
+  fetchRequestDetailStorageSettings,
+  pruneRequestDetails,
+  updateGatewayTimeoutSettings,
+  updateRequestDetailStorageSettings,
+} from "@/features/dashboard/api"
+import type {
+  GatewayTimeoutSettingsPayload,
+  RequestDetailStorageLimit,
+  RequestDetailStorageSettingsPayload,
+  TimeoutLimit,
+} from "@/features/dashboard/types"
+import { formatBytes } from "@/features/dashboard/utils"
+
+const BYTES_PER_GB = 1024 * 1024 * 1024
+
+function bytesToGbText(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0"
+  const gb = bytes / BYTES_PER_GB
+  return Number.isInteger(gb) ? String(gb) : String(Number(gb.toFixed(2)))
+}
+
+function parseGbToBytes(
+  value: string,
+  label: string,
+  limit: RequestDetailStorageLimit,
+  t: (key: string, options?: Record<string, unknown>) => string,
+): number {
+  const trimmed = value.trim()
+  if (!trimmed) throw new Error(t("settings.validationRequired", { label }))
+  const gb = Number(trimmed)
+  if (!Number.isFinite(gb) || gb < 0) {
+    throw new Error(t("settings.validationNumber", { label }))
+  }
+  if (gb === 0) return 0
+  const bytes = Math.round(gb * BYTES_PER_GB)
+  if (bytes < limit.minPositiveBytes || bytes > limit.maxBytes) {
+    throw new Error(
+      t("settings.detailStorageValidationRange", {
+        label,
+        min: bytesToGbText(limit.minPositiveBytes),
+        max: bytesToGbText(limit.maxBytes),
+      }),
+    )
+  }
+  return bytes
+}
 
 type TimeoutFormState = {
   defaultFirstByteTimeoutSeconds: string
@@ -99,7 +146,7 @@ function ReadOnlyRow({
   desc,
   children,
 }: {
-  label: string
+  label: React.ReactNode
   desc: string
   children: React.ReactNode
 }) {
@@ -170,6 +217,10 @@ function SectionNavItem({
 export function SettingsPage({ onUnauthorized }: { onUnauthorized: () => void }) {
   const { t } = useTranslation()
   const [settings, setSettings] = useState<GatewayTimeoutSettingsPayload | null>(null)
+  const [storageSettings, setStorageSettings] = useState<RequestDetailStorageSettingsPayload | null>(null)
+  const [maxDetailGb, setMaxDetailGb] = useState("10")
+  const [pruneDialogOpen, setPruneDialogOpen] = useState(false)
+  const [pruning, setPruning] = useState(false)
   const [form, setForm] = useState<TimeoutFormState>({
     defaultFirstByteTimeoutSeconds: "300",
     streamFirstByteTimeoutSeconds: "300",
@@ -205,9 +256,14 @@ export function SettingsPage({ onUnauthorized }: { onUnauthorized: () => void })
   const loadSettings = async () => {
     setLoading(true)
     try {
-      const data = await fetchGatewayTimeoutSettings()
+      const [data, storageData] = await Promise.all([
+        fetchGatewayTimeoutSettings(),
+        fetchRequestDetailStorageSettings(),
+      ])
       setSettings(data)
       setForm(toForm(data))
+      setStorageSettings(storageData)
+      setMaxDetailGb(bytesToGbText(storageData.maxDetailBytes))
       setError("")
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)
@@ -222,7 +278,7 @@ export function SettingsPage({ onUnauthorized }: { onUnauthorized: () => void })
     void loadSettings()
   }, [])
 
-  const canSubmit = settings !== null && !saving
+  const canSubmit = settings !== null && storageSettings !== null && !saving
 
   const restoreDefaults = () => {
     if (!settings) return
@@ -232,21 +288,35 @@ export function SettingsPage({ onUnauthorized }: { onUnauthorized: () => void })
       imageFirstByteTimeoutSeconds: secondsText(settings.defaults.imageFirstByteTimeoutMs),
       responseIdleTimeoutSeconds: secondsText(settings.defaults.responseIdleTimeoutMs),
     })
+    if (storageSettings) {
+      setMaxDetailGb(bytesToGbText(storageSettings.defaults.maxDetailBytes))
+    }
   }
 
   const handleSave = async () => {
-    if (!settings) return
+    if (!settings || !storageSettings) return
     try {
       setSaving(true)
-      const payload = {
+      const timeoutPayload = {
         defaultFirstByteTimeoutMs: parseSeconds(form.defaultFirstByteTimeoutSeconds, t("settings.defaultFirstByteLabel"), settings.limits.firstByte, t),
         streamFirstByteTimeoutMs: parseSeconds(form.streamFirstByteTimeoutSeconds, t("settings.streamFirstByteLabel"), settings.limits.firstByte, t),
         imageFirstByteTimeoutMs: parseSeconds(form.imageFirstByteTimeoutSeconds, t("settings.imageFirstByteLabel"), settings.limits.firstByte, t),
         responseIdleTimeoutMs: parseSeconds(form.responseIdleTimeoutSeconds, t("settings.responseIdleLabel"), settings.limits.responseIdle, t),
       }
-      const next = await updateGatewayTimeoutSettings(payload)
+      const nextMaxDetailBytes = parseGbToBytes(
+        maxDetailGb,
+        t("settings.detailStorageLabel"),
+        storageSettings.limits,
+        t,
+      )
+      const [next, nextStorage] = await Promise.all([
+        updateGatewayTimeoutSettings(timeoutPayload),
+        updateRequestDetailStorageSettings({ maxDetailBytes: nextMaxDetailBytes }),
+      ])
       setSettings(next)
       setForm(toForm(next))
+      setStorageSettings(nextStorage)
+      setMaxDetailGb(bytesToGbText(nextStorage.maxDetailBytes))
       setError("")
       setFeedback(t("settings.saved"))
       window.setTimeout(() => setFeedback(""), 1800)
@@ -256,6 +326,31 @@ export function SettingsPage({ onUnauthorized }: { onUnauthorized: () => void })
       setError(message)
     } finally {
       setSaving(false)
+    }
+  }
+
+  const handlePruneDetails = async () => {
+    try {
+      setPruning(true)
+      const result = await pruneRequestDetails()
+      setPruneDialogOpen(false)
+      setStorageSettings((prev) => (prev ? { ...prev, usage: result.usage } : prev))
+      setError("")
+      setFeedback(
+        result.prunedRows > 0
+          ? t("settings.pruneDetailsDone", {
+              count: result.prunedRows,
+              freed: formatBytes(result.freedBytes),
+            })
+          : t("settings.pruneDetailsNoop"),
+      )
+      window.setTimeout(() => setFeedback(""), 2800)
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err)
+      if (handleUnauthorized(message)) return
+      setError(message)
+    } finally {
+      setPruning(false)
     }
   }
 
@@ -310,7 +405,7 @@ export function SettingsPage({ onUnauthorized }: { onUnauthorized: () => void })
             <SectionNavItem
               icon={<Database className="h-4 w-4" />}
               label={t("settings.navRecords")}
-              count={t("settings.itemCount", { count: 1 })}
+              count={t("settings.itemCount", { count: 3 })}
               active={activeSection === "records"}
               onClick={() => goToSection("records")}
             />
@@ -370,21 +465,99 @@ export function SettingsPage({ onUnauthorized }: { onUnauthorized: () => void })
                 </div>
               </div>
 
-              {/* Records (read-only) */}
+              {/* Records & storage */}
               <div
                 ref={(el) => {
                   sectionRefs.current.records = el
                 }}
                 className="scroll-mt-4"
               >
-                <div className="flex items-center gap-2">
-                  <SectionTitle>{t("settings.recordsTitle")}</SectionTitle>
-                  <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
-                    {t("settings.readOnlyBadge")}
-                  </span>
-                </div>
-                <div className="mt-4">
-                  <ReadOnlyRow label={t("settings.maxRecordsLabel")} desc={t("settings.maxRecordsDesc")}>
+                <SectionTitle>{t("settings.recordsTitle")}</SectionTitle>
+                <div className="mt-4 grid gap-3.5">
+                  {storageSettings ? (
+                    <>
+                      <div className="flex items-center justify-between gap-4 rounded-xl border border-border p-4">
+                        <div className="min-w-0">
+                          <div className="text-[13.5px] font-semibold text-foreground">
+                            {t("settings.detailStorageLabel")}
+                          </div>
+                          <div className="mt-0.5 text-[11.5px] text-muted-foreground">
+                            {t("settings.detailStorageDesc", {
+                              defaultGb: bytesToGbText(storageSettings.defaults.maxDetailBytes),
+                              minGb: bytesToGbText(storageSettings.limits.minPositiveBytes),
+                              maxGb: bytesToGbText(storageSettings.limits.maxBytes),
+                            })}
+                          </div>
+                        </div>
+                        <div className="relative w-[132px] shrink-0">
+                          <Input
+                            type="number"
+                            min="0"
+                            max={bytesToGbText(storageSettings.limits.maxBytes)}
+                            step="0.5"
+                            value={maxDetailGb}
+                            onChange={(event) => setMaxDetailGb(event.target.value)}
+                            className="pr-9 font-mono tabular-nums"
+                          />
+                          <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-xs text-muted-foreground">
+                            {t("settings.detailStorageUnit")}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-border p-4">
+                        <div className="min-w-0">
+                          <div className="text-[13.5px] font-semibold text-foreground">
+                            {t("settings.detailStorageUsageLabel")}
+                          </div>
+                          <div className="mt-0.5 text-[11.5px] text-muted-foreground font-mono tabular-nums">
+                            {storageSettings.usage
+                              ? t("settings.detailStorageUsageSummary", {
+                                  used: formatBytes(storageSettings.usage.currentDetailBytes),
+                                  limit:
+                                    storageSettings.maxDetailBytes > 0
+                                      ? formatBytes(storageSettings.maxDetailBytes)
+                                      : t("settings.detailStorageUnlimited"),
+                                  withDetails: storageSettings.usage.rowsWithDetails.toLocaleString(),
+                                  total: storageSettings.usage.totalRows.toLocaleString(),
+                                })
+                              : "—"}
+                            {storageSettings.usage?.tableTotalBytes != null
+                              ? ` · ${t("settings.detailStorageTableSize", {
+                                  size: formatBytes(storageSettings.usage.tableTotalBytes),
+                                })}`
+                              : ""}
+                          </div>
+                        </div>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          disabled={pruning || storageSettings.maxDetailBytes <= 0}
+                          onClick={() => setPruneDialogOpen(true)}
+                        >
+                          {pruning ? (
+                            <Loader2 data-icon="inline-start" className="animate-spin" />
+                          ) : (
+                            <Trash2 data-icon="inline-start" />
+                          )}
+                          {pruning ? t("settings.pruningDetails") : t("settings.pruneDetailsButton")}
+                        </Button>
+                      </div>
+                    </>
+                  ) : null}
+
+                  <ReadOnlyRow
+                    label={
+                      <span className="inline-flex items-center gap-2">
+                        {t("settings.maxRecordsLabel")}
+                        <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+                          {t("settings.readOnlyBadge")}
+                        </span>
+                      </span> as unknown as string
+                    }
+                    desc={t("settings.maxRecordsDesc")}
+                  >
                     <span className="rounded-lg border border-border px-3.5 py-2 font-mono text-[13px] tabular-nums text-foreground">
                       {runtime ? String(runtime.retentionMaxRecords) : "—"}
                     </span>
@@ -467,6 +640,21 @@ export function SettingsPage({ onUnauthorized }: { onUnauthorized: () => void })
           </div>
         </div>
       )}
+
+      <ConfirmDialog
+        open={pruneDialogOpen}
+        onOpenChange={setPruneDialogOpen}
+        title={t("settings.pruneDetailsConfirmTitle")}
+        description={t("settings.pruneDetailsConfirmDesc", {
+          limit:
+            storageSettings && storageSettings.maxDetailBytes > 0
+              ? formatBytes(storageSettings.maxDetailBytes)
+              : t("settings.detailStorageUnlimited"),
+        })}
+        confirmText={t("settings.pruneDetailsButton")}
+        loading={pruning}
+        onConfirm={handlePruneDetails}
+      />
     </div>
   )
 }
