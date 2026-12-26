@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { readFileSync } from 'node:fs';
+import { readFileSync, realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
 import {
@@ -921,7 +921,8 @@ const isEntrypoint = (() => {
   const invoked = process.argv[1];
   if (!invoked) return false;
   try {
-    return resolve(invoked) === resolve(fileURLToPath(import.meta.url));
+    // npm installs the bin as a symlink, so compare real paths rather than the symlink itself.
+    return realpathSync(invoked) === realpathSync(fileURLToPath(import.meta.url));
   } catch {
     return false;
   }
