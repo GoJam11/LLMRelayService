@@ -10,6 +10,7 @@ import { trackPendingConsoleRequestWrite } from './console-log-tasks';
 import { saveConsoleRequest, type ForwardHeadersSummary, type PayloadSummaryForConsole } from './console-store';
 import { registerConsoleRoutes } from './console-ui';
 import { registerOpenApiRoutes } from './openapi-routes';
+import { registerMcpRoutes } from './mcp-routes';
 import { buildForwardHeadersForProvider, prepareRequestForProvider, type UpstreamType, type UsageData, parseUsageForProvider, summarizePayloadForProvider, detectRequestKindForProvider } from './providers';
 import { finalizeProxyResponse } from './response-observer';
 import { authenticateManagedApiKey, type AuthenticatedApiKeyInfo } from './api-keys';
@@ -323,6 +324,7 @@ app.get('/anthropic/v1/models', async (c) => {
 });
 
 registerOpenApiRoutes(app);
+registerMcpRoutes(app);
 registerConsoleRoutes(app);
 
 app.all('*', async (c) => {

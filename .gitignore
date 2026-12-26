@@ -187,3 +187,6 @@ scripts/
 # Local agent / hook config (not for distribution)
 .claude/
 .github/hooks/
+
+# Copied during CLI build from root LICENSE
+/packages/cli/LICENSE

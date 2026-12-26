@@ -1,6 +1,6 @@
 # LRS — LLM Relay Service
 
-> 专为个人开发者与独立团队打造的 **智能 LLM 流量中枢 + 故障自愈网关 + 全景可观测控制台**
+> 为**个人用户**打造的 **多平台 AI API 统一管家 + 自动容灾网关 + 可观测账本 + Agent 化管理中枢**
 
 **简体中文** | [English](README.en.md)
 
@@ -11,189 +11,52 @@
 
 ---
 
-LRS 是一个基于 **Bun + Hono** 构建的轻量高可用 LLM 中继网关。它把分散在各大 AI 服务商的凭据统一在单一入口之下，并提供**强大的多级路由调度、虚拟模型别名、自动容灾自愈、生态协议兼容**以及**显微镜级的全文日志与 Prompt Cache 计费精算**。
+如果你同时拥有 **OpenAI、Claude、Gemini、DeepSeek、各种中转站、免费额度/公益站或本地模型**，并在 **Cherry Studio、Chatbox、沉浸式翻译、Raycast、Cursor、Claude Code、Codex** 等十几个工具里到处粘贴 API Key —— **LRS 就是帮你把它们收拢在一起的轻量个人网关**。
+
+你只需要把所有真实上游 Key 填进 LRS 一次，所有设备和应用统一连接你的 LRS 地址。它会自动帮你**切换备用渠道、按别名路由模型、核算 CNY/USD 账单与 Prompt Cache 费用、防止失控额度刷爆余额**；同时原生支持 **npm CLI (`lrs-cli`)、Remote MCP (`/mcp`) 和自描述 OpenAPI 3.1 (`/openapi.json` / `/llms.txt`)**，让 AI 也能直接帮你管好它。
 
 ![LRS 监控仪表盘](docs/screenshots/lrs-monitor.png)
 
-> 💡 **为什么是 LRS 而不是商业化中继？**  
-> 像 One-API / NewAPI 这类中继系统承载了过多的商业化包袱：注册邀请、充值卡密、多租户配额、繁复的用户组与重型依赖。  
-> **LRS 专为个人开发者打磨**：
-> - **零运维负担**：原生支持 SQLite 单文件数据库，单容器 5 秒跑起，资源占用极低；
-> - **安全防翻车**：分应用发 Key、按 Key 限制模型白名单，并支持设置**美元费用硬额度**，彻底杜绝 AI Agent 死循环刷爆钱包；
-> - **超强调度力**：支持虚拟模型别名（Alias）、有序多目标 Fallback、超时/429 自动跨渠道自愈；
-> - **真实无损透传**：默认不对请求做多余的转换，保留原始字段与流式协议；同时针对 Codex（Responses API 互转）和 Claude Code（伪装穿透）提供针对性兼容黑科技。
+> 💡 **为什么是 LRS，而不是重型商业中继？**  
+> 像 One-API / NewAPI 这类系统面向的是「多用户充值分发」：注册邀请、卡密充值、用户组倍率、重型数据库依赖。  
+> **LRS 专为「你自己和亲友/小团队」的日常多 API 管理而设计**：
+> - **零运维负担**：原生 SQLite 单文件数据库，一条 Docker 命令 5 秒跑起（高并发也可无缝接 PostgreSQL）；
+> - **真正省心省钱**：分设备/应用发子 Key，支持**模型白名单 + 美元费用硬额度**，再也不怕某个插件或 Agent 死循环刷爆账单；
+> - **稳如磐石**：一个渠道限流（429）、超时或报错，后台自动无缝切到备用渠道或备用模型，聊天与工作不中断；
+> - **Agent-Native 架构**：Web 控制台、CLI (`lrs-cli`)、Remote MCP (`/mcp`)、OpenAPI 3.1 (`/openapi.json`) 与 `/llms.txt` **全部由单一 Schema 源 (`src/management-schema.ts`) 自动驱动，零同步漂移**。
 
 ---
 
 ## 目录
 
-- [核心痛点与解法](#核心痛点与解法)
-- [核心能力一：超强路由调度与自愈体系](#核心能力一超强路由调度与自愈体系)
-- [核心能力二：为个人量身打造的开发与安全体验](#核心能力二为个人量身打造的开发与安全体验)
-- [典型工具链接入指南](#典型工具链接入指南)
-- [快速开始](#快速开始)
-- [部署指南](#部署指南)
+- [它能帮你解决什么问题](#它能帮你解决什么问题)
+- [快速开始（5 秒跑起来）](#快速开始5-秒跑起来)
+- [客户端接入指南（日常工具 + 编程工具）](#客户端接入指南日常工具--编程工具)
+- [核心能力一览](#核心能力一览)
+- [Agent 化管理：CLI / Remote MCP / OpenAPI](#agent-化管理cli--remote-mcp--openapi)
 - [Web 控制台](#web-控制台)
-- [环境变量配置](#环境变量配置)
-- [OpenAPI 管理面](#openapi-管理面)
+- [环境变量与部署](#环境变量与部署)
 - [License](#license)
 
 ---
 
-## 核心痛点与解法
+## 它能帮你解决什么问题
 
-| 开发者日常痛点 | LRS 的优雅解法 |
+| 日常多 API 使用痛点 | LRS 的解法 |
 | :--- | :--- |
-| **多工具配置零散**：Cursor、Claude Code、Cline、Codex、Raycast 到处填真实 Key | 统一收拢至 LRS，上游真实 Key 安全代填，各端只配置网关地址与子 Key |
-| **上游突然限流/故障**：写代码正顺畅，遇到 429 或 5xx 导致 Agent 直接崩溃中断 | **多级容灾自愈**：超时/429/网络异常自动重试并降级至备用渠道或备用模型 |
-| **模型名太长或想动态切上游**：不同服务商的模型 ID 各异，切换成本高 | **虚拟模型别名（Alias）**：对外暴露 `fast` / `code`，内部自由绑定多目标与回退顺序 |
-| **Codex CLI/App 想用非官方模型**：Codex 强依赖 Responses API，第三方上游不支持 | **双向兼容转换**：渠道开启 `responsesMode: chat_compat`，网关自动完成 Responses ↔ Chat Completions 互转 |
-| **Claude Code 代理 Cloak 截断**：部分 OAuth 代理对普通客户端强行丢弃自定义 System Prompt | **伪装穿透模式**：开启 `claudeCodeCompat`，自动将 System 挪入 User 消息，绕过代理截断 |
-| **AI Agent 死循环刷爆账单**：复杂的自动化脚本或自主 Agent 陷入死循环大量消耗 Token | **按 Key 设置费用硬额度**：超出设定金额（如 $5）即时拦截（429），守护钱包安全 |
-| **Prompt Cache 算不清成本**：大部分网关把缓存 Token 算作 $0 或无法区分 TTL | **高精度计费引擎**：精准识别 Anthropic 5m/1h 缓存写入单价与缓存读取，日志公式完全透明 |
-| **上游出了问题无从查起**：只知道报错 500，不知道具体发了什么请求体 | **全文请求审计**：完整保留原始请求、转发请求与上游响应体，排障一目了然 |
+| **Key 到处散落**：手机、电脑、翻译插件、聊天软件、编辑器里到处填真实 Key，换一家就要全改一遍 | 统一收拢到 LRS，各端只填你的 LRS 地址 + 子 Key；上游换渠道只需改一处 |
+| **免费额度/中转站不稳定**：正聊着天或翻译着文档突然报 429 限流或 502 超时 | **自动容灾自愈**：超时/429/5xx 自动重试并无感降级到备用渠道或备用模型 |
+| **模型名又长又乱**：不同平台模型 ID 各不相同，想给不同场景固定好用的模型 | **虚拟模型别名（Alias）**：对外暴露 `日常` / `写作` / `翻译` / `fast` / `code`，内部绑定多目标回退链 |
+| **账单糊涂账**：不知道每天/每个软件/每个模型花了多少钱，Prompt Cache 算不清 | **CNY/USD 双币透明账本**：顶部一键切换美元/人民币，精准核算 Anthropic 5m/1h 缓存写入与读取成本 |
+| **怕给朋友或插件用超额**：想把自己的 API 共享给亲友、iPad 或自动化脚本，又怕被刷爆 | **子 Key 白名单 + 硬预算封顶**：限制只能用指定模型/别名，超出设定美元额度立即 429 熔断 |
+| **不想点网页配置**：想让终端脚本或 AI 助手直接帮忙加渠道、查报错、看账单 | **CLI + Remote MCP + OpenAPI 3.1**：有鉴权即可操作，AI 自己读 `/openapi.json` 或连 `/mcp`，无需浏览器自动化 |
+| **编码工具协议不兼容**：Codex 依赖 Responses API，部分代理会丢弃 Claude Code 的 System Prompt | 内置 **Responses ↔ Chat Completions 双向互转** 与 **Claude Code 穿透模式** |
 
 ---
 
-## 核心能力一：超强路由调度与自愈体系
+## 快速开始（5 秒跑起来）
 
-LRS 的路由以 **Provider / 渠道** 为一等公民，构建了从寻址、调度、改写到多级自愈的完整链路。
-
-```mermaid
-flowchart TD
-    A[客户端请求] --> B{寻址模式}
-    B -->|显式指定 /providers/:channel/*| C[直连指定渠道]
-    B -->|协议强行 /openai/* 或 /anthropic/*| D[锁定协议类型]
-    B -->|标准入口 /v1/*| E{请求模型是 Alias?}
-    D --> E
-    
-    E -->|是| F[解析 Alias 目标链: Provider + Model]
-    E -->|否| G[匹配候选渠道，按 Priority 降序排队]
-    
-    F --> H[发起上游调用]
-    G --> H
-    C --> H
-    
-    H --> I{请求是否成功?}
-    I -->|是 200| J[记录全文日志 / 计费并返回]
-    I -->|触发重试/异常: 超时, 429, 5xx, 网络错误| K{是否满足 Failover 策略?}
-    
-    K -->|是| L{选择回退模式}
-    L -->|Alias 下一目标| M[尝试 Alias 备用 Provider/Model]
-    L -->|same_model| N[切换同模型下一个渠道]
-    L -->|custom_fallbacks| O[降级到备用模型或渠道]
-    
-    M --> H
-    N --> H
-    O --> H
-    K -->|否或重试耗尽| P[返回上游错误，保留完整 failover_chain]
-```
-
-### 1. 多维度寻址模式
-*   **模型自动路由（`/v1/*`）**：自动提取请求体中的 `model` 字段，跨所有启用的渠道匹配候选，依据 `priority` 优先级由高到低选择主用渠道。
-*   **显式渠道路由（`/providers/{channel}/...`）**：精准指定渠道分发，完全旁路模型自动匹配，用于特定服务商压测或专用任务。
-*   **协议强行路由（`/openai/*` 与 `/anthropic/*`）**：强制请求按特定服务商协议解析，彻底杜绝端点冲突。
-*   **路由可见性隔离（Routing Visibility）**：
-    *   `direct`：参与全局模型自动寻址；
-    *   `explicit_only`：从全局模型池中**隐身**，只能通过显式前缀或 Alias 目标精确调用，适合用于冷备渠道或私密测试通道。
-
-### 2. 一等公民的虚拟模型与别名（Virtual Route / Alias）
-Alias 在 LRS 中拥有独立生命周期，远不止简单的重命名：
-*   **有序多目标绑定**：一个虚拟别名（如 `fast`）可绑定多个上游目标（如 `primary-channel:gpt-4o-mini` → `backup-channel:claude-3-5-haiku`），主目标故障自动顺延。
-*   **真实模型遮蔽与改写**：可自由开关 `returnRealModel`。开启时上游返回真实模型；关闭时网关会将响应体内的模型名改回虚拟别名，对客户端完全透明。
-*   **独立鉴权与策略**：API Key 的模型白名单直接对 Alias 生效；Alias 拥有独立的回退策略，不会误继承真实底层模型的全局策略。
-*   **目录可见性开关**：可自主决定是否在 `/v1/models` 列表中对客户端公开展示。
-
-### 3. 多级故障转移与容灾自愈（Failover Policy）
-遇到网络波动、模型限流（429）或服务商故障时，LRS 能在后台静默自愈，无需客户端重试：
-*   **精细化触发条件**：支持自由勾选是否在 **请求超时**、**网络断开**、**HTTP 429（Rate Limit）**、**HTTP 5xx** 时触发故障转移。
-*   **多级降级梯度**：
-    1.  **渠道内重试**（`retryAttempts`）：对偶发网络波动先在当前渠道轻量重试；
-    2.  **同模型跨渠道切换**（`same_model`）：无缝切换至下一个拥有相同模型的服务商；
-    3.  **自定义跨模型降级**（`customModelFallbacks`）：自由配置模型梯队，例如 `claude-3-7-sonnet` 失败自动降级到 `claude-3-5-sonnet` 或 `backup:gpt-4o`。
-*   **全流程轨迹追踪**：日志系统会如实记录每一步的转移过程（`failover_from`、`failover_chain`、`failover_reason`），排查异常一清二楚。
-
-### 4. 深度生态兼容层（黑科技）
-*   **OpenAI Responses API ↔ Chat Completions 自动互转**：
-    Codex CLI / Codex App 原生仅支持 OpenAI `/v1/responses` 协议。针对自托管模型或不支持该协议的第三方中转商，渠道只需开启 `responsesMode: chat_compat`，LRS 即可在网关层完成请求与双向流式 SSE 的全自动转换，让任意 OpenAI 兼容端点驱动 Codex。
-*   **Claude Code 伪装穿透（`claudeCodeCompat`）**：
-    部分 Claude Code OAuth 代理服务（如 cliproxyapi）检测到非官方客户端时会进行 cloak（强行丢弃请求中的自定义 `system` 提示词）。开启该模式后，LRS 会自动把 `system` 挪入第一条 `user` 消息中透传，确保个人定制的 Prompt 毫发无损地抵达模型。
-*   **渠道级 Prompt 智能合并**：
-    在渠道配置预置系统提示词，网关在转发前会自动与客户端请求携带的 `system` 进行合并，而非暴力覆盖。
-
----
-
-## 核心能力二：为个人量身打造的开发与安全体验
-
-### 1. 极简轻量，零维护成本
-*   **原生 SQLite 驱动**：单文件存储，部署即持久化，无需繁重且消耗内存的外部 PostgreSQL，单核 512MB VPS 即可极速跑起（高并发场景亦可随时无缝接入 PostgreSQL）。
-*   **纯粹单管理员体系**：使用单一 `GATEWAY_API_KEY`，既是网关访问密钥，又是 Web 控制台密码，免去繁琐的账号/密码/权限配置。
-*   **预置常用渠道模板**：内置 OpenAI、Anthropic、DeepSeek、火山方舟 CodingPlan（OpenAI / Anthropic 双协议）等一键填报预设。
-*   **上游模型一键探活与 24h 自动同步**：支持一键拉取上游可用模型；开启 `autoSyncModels` 后每日自动同步，告别手工录入。
-
-### 2. 统一收拢个人工具链（Managed API Keys）
-为不同的应用、终端或好友分发专属 Key（如 `cursor-dev`、`claude-code-cli`、`raycast`）：
-*   **模型白名单（Allowed Models）**：给某个工具限制只允许访问 `fast` 别名或 `gpt-4o-mini`，防止某些扩展随意调用昂贵的旗舰模型。
-*   **防翻车费用硬额度（Cost Quota）**：为 Key 设置美元上限（如 `$5.00`）。一旦达到预算立刻触发 429 熔断，**从物理层面杜绝自主 Agent 死循环刷爆信用卡的惨剧**。
-
-### 3. 显微镜级的全文日志与调试观测
-*   **全文字段级回放**：完整记录**原始客户端请求体**、**真实转发请求体**与**上游完整响应**，所有敏感凭据自动 Redact 脱敏。排查 Agent 异常时无需反复本地抓包，直接在 Web 控制台对比前后差异。
-*   **实时 Live 模式**：控制台提供 3 秒轮询的流式监控面板，一边写代码，一边直观感受请求的实时流动。
-*   **精细性能拆解**：首包响应时间（First Chunk）、首 Token 延迟（TTFT）、生成耗时与速度一目了然。
-
-### 4. 真正精细的 Prompt Cache 与透明成本核算
-*   **深度适配 Prompt Cache**：精准提取并核算 Anthropic 缓存创建（区分 5 分钟与 1 小时 TTL 档位）与缓存读取费用，以及 OpenAI 缓存命中减免，不再出现“缓存命中后整单按 $0 计算”的统计失真。
-*   **公式级透明明细**：在日志面板新增「成本明细」Tab，直接将计算公式展开（输入 × 单价 + 输出 × 单价 + 缓存读/写单价），清晰自洽。
-*   **价格数据库与手动覆盖**：内置 models.dev 全球价格自动打分收录机制，并支持在「模型」页对任意模型或渠道单独覆盖价格与上下文长度。
-
----
-
-## 典型工具链接入指南
-
-网关启动后，所有本地工具均可统一接入。网关地址假设为 `http://localhost:3300`。
-
-### 1. Cursor / Windsurf
-在 IDE 设置中切换为自定义 OpenAI 接口：
-*   **OpenAI Base URL**: `http://localhost:3300/v1`
-*   **API Key**: 填入你的管理员 `GATEWAY_API_KEY` 或专用子 Key
-*   **Model**: 填写具体模型名（如 `claude-3-7-sonnet`）或你在 LRS 中配置的 Alias（如 `fast`）
-
-### 2. Claude Code CLI
-利用环境变量轻松重定向官方 Claude Code：
-```bash
-export ANTHROPIC_BASE_URL="http://localhost:3300"
-export ANTHROPIC_API_KEY="your-gateway-key"
-claude
-```
-> 💡 若上游使用了某些第三方 OAuth 代理，建议在对应 Anthropic 渠道开启 `claudeCodeCompat: true` 穿透伪装。
-
-### 3. Codex CLI / Codex App (Responses API)
-针对不支持 Responses API 的普通第三方渠道，在 LRS 渠道设置中将 `responsesMode` 设为 `chat_compat`：
-*   **API Base URL**: `http://localhost:3300`
-*   **API Key**: 填入网关 Key
-*   Codex 发往 `/v1/responses` 的请求会被 LRS 自动转换为 `/v1/chat/completions` 发往上游，流式响应自动逆向封装。
-
-### 4. Python / OpenAI SDK
-```python
-from openai import OpenAI
-
-client = OpenAI(
-    base_url="http://localhost:3300/v1",
-    api_key="your-gateway-key"
-)
-
-response = client.chat.completions.create(
-    model="fast", # 可以直接填虚拟别名
-    messages=[{"role": "user", "content": "Hello!"}]
-)
-print(response.choices[0].message.content)
-```
-
----
-
-## 快速开始
-
-### 方式一：Docker Compose（推荐，内置 SQLite，5 秒启动）
+### 方式一：Docker Compose（推荐，内置 SQLite）
 
 新建 `docker-compose.yml`：
 
@@ -215,41 +78,28 @@ volumes:
   lrs_data:
 ```
 
-运行启动：
+启动服务：
+
 ```bash
 docker compose up -d
 ```
-打开浏览器访问 `http://localhost:3300`，输入 `GATEWAY_API_KEY` 即可进入控制台。
 
-### 方式二：源码本地开发 (Bun)
+打开浏览器访问 `http://localhost:3300`，输入 `GATEWAY_API_KEY` 即可进入控制台，添加你的第一个上游 API 渠道（内置 OpenAI、Anthropic、DeepSeek、火山方舟等预设模板）。
+
+### 方式二：从源码运行（Bun）
 
 ```bash
-# 1. 克隆代码
 git clone https://github.com/GoJam11/LLMRelayService.git
 cd LLMRelayService
-
-# 2. 安装依赖
 bun install
-
-# 3. 复制环境变量并配置（默认使用 SQLite）
-cp .env.example .env
-# 编辑 .env 确保填妥 GATEWAY_API_KEY 与 DATABASE_URL
-
-# 4. 执行数据库初始化
+cp .env.example .env   # 编辑填写 GATEWAY_API_KEY 与 DATABASE_URL
 bun run db:migrate
-
-# 5. 启动开发服务器（前后端热重载）
 bun run dev
 ```
 
----
-
-## 发送第一个请求
-
-在控制台「渠道（Providers）」页添加第一个上游后，使用 `curl` 即可验证网关连通性：
+### 验证连通性
 
 ```bash
-# OpenAI 协议调用
 curl http://localhost:3300/v1/chat/completions \
   -H "Authorization: Bearer $GATEWAY_API_KEY" \
   -H "Content-Type: application/json" \
@@ -257,25 +107,225 @@ curl http://localhost:3300/v1/chat/completions \
     "model": "gpt-4o-mini",
     "messages": [{ "role": "user", "content": "ping" }]
   }'
-
-# Anthropic 协议调用
-curl http://localhost:3300/v1/messages \
-  -H "x-api-key: $GATEWAY_API_KEY" \
-  -H "anthropic-version: 2023-06-01" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "model": "claude-3-5-sonnet-20241022",
-    "max_tokens": 64,
-    "messages": [{ "role": "user", "content": "ping" }]
-  }'
 ```
-调用完成后，刷新 Web 控制台的「日志」页，即可查看到该笔请求的详细信息。
 
 ---
 
-## 部署指南
+## 客户端接入指南（日常工具 + 编程工具）
 
-### 1. SQLite 挂载持久化（单容器，最省资源）
+假设你的网关地址为 `http://localhost:3300`（生产环境替换成你的域名）。  
+建议为每个应用在控制台「密钥（Keys）」页单独创建一个**子 Key（`ak-...`）**，方便分别看账单、限模型、控预算。
+
+### 日常 AI 客户端与效率工具
+
+#### 1. Cherry Studio / Chatbox / LobeChat / Open WebUI
+选择 **OpenAI 兼容** 接口：
+- **API 地址 / Base URL**：`http://localhost:3300/v1`（部分客户端填 `http://localhost:3300`）
+- **API Key**：填入专用子 Key（如 `ak-...`）
+- **模型**：直接点击获取模型列表，或手动填入别名（如 `fast`）
+
+#### 2. 沉浸式翻译 / Bob / Raycast 等效率插件
+同样选择自定义 OpenAI 兼容服务：
+- **Base URL**：`http://localhost:3300/v1`
+- **API Key**：创建一个只允许 `fast` 或便宜模型的子 Key，并设好月度预算（如 `$3`）
+- **模型**：`fast`（底层可绑定多个便宜/免费渠道互为备份）
+
+### 编程与 Agent 工具
+
+#### 3. Cursor / Windsurf
+- **OpenAI Base URL**：`http://localhost:3300/v1`
+- **API Key**：子 Key 或 `GATEWAY_API_KEY`
+- **Model**：真实模型名或虚拟别名
+
+#### 4. Claude Code CLI
+```bash
+export ANTHROPIC_BASE_URL="http://localhost:3300"
+export ANTHROPIC_API_KEY="your-lrs-key"
+claude
+```
+> 💡 若上游使用了第三方 Claude Code OAuth 代理（如 cliproxyapi），在对应 Anthropic 渠道开启 `claudeCodeCompat: true` 可避免自定义 System Prompt 被丢弃。
+
+#### 5. Codex CLI / Codex App (Responses API)
+若第三方上游仅支持 Chat Completions，在 LRS 渠道设置中将 `responsesMode` 设为 `chat_compat`：
+- **API Base URL**：`http://localhost:3300`
+- **API Key**：你的网关 Key
+- 发往 `/v1/responses` 的请求会自动双向转换为 `/v1/chat/completions`。
+
+#### 6. Python / OpenAI SDK
+```python
+from openai import OpenAI
+
+client = OpenAI(base_url="http://localhost:3300/v1", api_key="your-lrs-key")
+resp = client.chat.completions.create(
+    model="fast",
+    messages=[{"role": "user", "content": "Hello!"}],
+)
+print(resp.choices[0].message.content)
+```
+
+---
+
+## 核心能力一览
+
+### 1. 多级路由调度与自动容灾自愈
+
+```mermaid
+flowchart TD
+    A[客户端请求] --> B{寻址模式}
+    B -->|显式指定 /providers/:channel/*| C[直连指定渠道]
+    B -->|协议强行 /openai/* 或 /anthropic/*| D[锁定协议类型]
+    B -->|标准入口 /v1/*| E{请求模型是 Alias?}
+    D --> E
+    E -->|是| F[解析 Alias 有序目标链: Provider + Model]
+    E -->|否| G[匹配候选渠道，按 Priority 降序排队]
+    F --> H[发起上游调用]
+    G --> H
+    C --> H
+    H --> I{请求是否成功?}
+    I -->|200 成功| J[记录全文日志 / 精确计费并返回]
+    I -->|超时 / 429 / 5xx / 网络异常| K{满足 Failover 策略?}
+    K -->|是| L[渠道内重试 → Alias 下一目标 / 同模型切换 / 自定义降级链]
+    L --> H
+    K -->|否或重试耗尽| P[返回错误并保留完整 failover_chain 轨迹]
+```
+
+- **三种寻址模式**：`/v1/*` 按模型自动路由、`/openai/*` 与 `/anthropic/*` 强行锁定协议、`/providers/{channel}/*` 直连特定渠道。
+- **路由可见性隔离**：`direct` 参与全局自动路由；`explicit_only` 仅通过显式前缀或 Alias 调用，适合冷备与私密通道。
+- **一等公民虚拟别名（Alias）**：有序多目标回退、独立白名单与策略、可选隐藏真实上游模型名（`returnRealModel`）。
+- **自定义故障转移策略**：可配置重试次数、触发条件（超时 / 网络异常 / 408 / 429 / 5xx）、同模型切换与跨模型降级梯队。
+
+### 2. 成本透明与安全防翻车
+- **CNY / USD 双币一键切换**：导航栏直接切换币种，用量页以成本为核心视角展示各模型/渠道/客户端花费。
+- **高精度 Prompt Cache 计费**：区分 Anthropic 5m/1h 缓存写入单价与缓存读取，内置 models.dev 自动收录与逐模型手动覆价。
+- **子 Key 白名单与硬预算封顶**：按设备/应用/亲友独立发 Key，超额自动返回 HTTP 429 熔断。
+- **全文审计与 Live 模式**：3 秒轮询实时监控，保存原始请求、转发请求与响应全文（凭据自动脱敏），日志页支持展开成本计算公式。
+
+### 3. 单一 Schema 源（SSOT）驱动的 Agent-Native 架构
+所有 33 个管理接口契约集中在唯一零依赖文件 `src/management-schema.ts` 中，自动派生：
+- **OpenAPI 3.1.0 规范**（`/openapi.json`、`/api/v1/openapi.json`）
+- **AI 站点说明**（`/llms.txt`、`/api/v1/llms.txt`）
+- **HTTP 管理面路由**（`/api/v1/*`，TypeScript 编译期强制穷举校验 handler）
+- **Remote MCP 工具定义与执行**（`/mcp`，Streamable HTTP）
+- **控制台「Agent 与 API」页**（运行时实时拉取 `/api/v1/openapi.json`，零硬编码列表）
+- **官方 npm CLI**（`packages/cli` → `lrs-cli`，直接复用同一份 Schema）
+
+---
+
+## Agent 化管理：CLI / Remote MCP / OpenAPI
+
+LRS 让 AI 助手和脚本可以直接理解、查询并安全管理你的网关，无需模拟点击网页。
+
+### 1. 官方 CLI（`lrs-cli`）
+
+源码位于仓库 `packages/cli/`，零运行时依赖，支持 Node.js ≥ 18 与 Bun：
+
+```bash
+# 安装
+npm install -g lrs-cli
+
+# 登录并保存配置（权限 0600，支持多 profile）
+lrs auth login --url http://localhost:3300 --token <GATEWAY_API_KEY>
+
+# 常用操作
+lrs status                                # 查看实例概览与所有发现地址
+lrs providers list                        # 列出所有渠道与健康状态
+lrs providers test my-openai              # 探测渠道连通性
+lrs aliases list                          # 查看虚拟模型别名
+lrs keys create --name chatbox --quota 5  # 创建带 $5 额度的子 Key
+lrs stats --range 24h                     # 查看近 24h 用量与费用
+lrs logs list --status error --limit 10   # 排查最近失败请求
+lrs logs get <requestId> --max-payload-chars 2000
+
+# 生成各客户端 Remote MCP 配置
+lrs mcp-config claude-code
+lrs mcp-config cursor
+lrs mcp-config codex
+lrs mcp-config cherry-studio
+
+# 直接读取单一 Schema / 发现文档 / 任意管理端点
+lrs schema
+lrs openapi
+lrs llms
+lrs api GET /providers --json
+```
+
+> 所有查询与操作命令均支持 `--json` 输出，方便脚本和 AI Agent 解析。
+
+### 2. Remote MCP（`/mcp`）
+
+LRS 内置无状态 **Streamable HTTP** Remote MCP 服务（支持 `2025-06-18` / `2025-03-26` / `2024-11-05`），使用 `Authorization: Bearer <GATEWAY_API_KEY>` 或 `x-api-key` 鉴权：
+- 自动暴露全部 33 个管理操作为 MCP Tool（带 `readOnlyHint` / `destructiveHint` / `idempotentHint` 注解，`get_provider` 默认脱敏上游密钥）
+- 提供只读 Resources：`lrs://system`、`lrs://providers`、`lrs://aliases`、`lrs://openapi`
+- 提供运维 Prompts：`diagnose_errors`、`add_and_verify_provider`、`cost_and_quota_audit`
+
+**Claude Code CLI 一键接入：**
+```bash
+claude mcp add --transport http lrs "http://localhost:3300/mcp" \
+  --header "Authorization: Bearer <GATEWAY_API_KEY>"
+```
+
+**Cursor / 通用 MCP JSON：**
+```json
+{
+  "mcpServers": {
+    "lrs": {
+      "url": "http://localhost:3300/mcp",
+      "headers": {
+        "Authorization": "Bearer <GATEWAY_API_KEY>"
+      }
+    }
+  }
+}
+```
+
+**Codex (`~/.codex/config.toml`)：**
+```toml
+[mcp_servers.lrs]
+url = "http://localhost:3300/mcp"
+http_headers = { Authorization = "Bearer <GATEWAY_API_KEY>" }
+```
+
+### 3. OpenAPI 3.1 与 `llms.txt`（自描述发现）
+
+以下两个发现端点**无需鉴权**，AI 读取后即可了解整个网站如何运行并直接调用 `/api/v1/*`：
+
+- `GET /openapi.json`（别名：`GET /api/v1/openapi.json`）：完整 OpenAPI 3.1.0 规范，含 `x-lrs-discovery` 元数据
+- `GET /llms.txt`（别名：`GET /api/v1/llms.txt`）：面向 AI 的 Markdown 站点说明、转发规则与端点清单
+
+管理接口统一使用 `Authorization: Bearer $GATEWAY_API_KEY` 鉴权（`GET /api/v1/health` 无需鉴权）：
+- `GET /api/v1/system`：实例版本、资源统计与发现地址
+- `GET/POST/PATCH/DELETE /api/v1/providers`、`PATCH /providers/:channelName/enabled`、`POST /providers/:channelName/test`、`GET /providers/:channelName/upstream-models`、`POST /upstream-models-preview`
+- `GET /api/v1/models`、`PATCH /api/v1/models/:channelName/:modelId/metadata`
+- `GET/POST/PATCH/DELETE /api/v1/aliases`、`PATCH /aliases/:id/enabled`
+- `GET/POST/PATCH/DELETE /api/v1/keys`、`PATCH /keys/:id/allowed-models`、`PATCH /keys/:id/quota`
+- `GET/PATCH /api/v1/settings/timeouts`、`GET/PATCH /api/v1/settings/failover`
+- `GET /api/v1/requests`、`GET /api/v1/requests/:requestId`、`GET /api/v1/stats`、`GET /api/v1/filters`
+
+---
+
+## Web 控制台
+
+访问 `http://localhost:3300` 进入控制台，右上角还提供 **Agent 与 API** 接入中心（实时同步 `/api/v1/openapi.json`）：
+
+| 路由全景与自愈策略 | 模型目录与自定义计价 | 请求审计与全文明细 |
+|:---:|:---:|:---:|
+| ![路由配置](docs/screenshots/lrs-routing.png) | ![模型目录](docs/screenshots/lrs-models.png) | ![请求日志](docs/screenshots/lrs-logs.png) |
+
+---
+
+## 环境变量与部署
+
+| 环境变量 | 必填 | 默认值 | 说明 |
+| :--- | :---: | :---: | :--- |
+| `GATEWAY_API_KEY` | ✅ | - | 管理员主密钥（控制台登录、`/api/v1/*` 管理、`/mcp` 鉴权与网关调用） |
+| `DATABASE_URL` | ✅ | - | SQLite: `sqlite:///data/llm-relay.db`；PostgreSQL: `postgresql://...` |
+| `PORT` | - | `3300` | HTTP 监听端口 |
+| `UPSTREAM_DEFAULT_FIRST_BYTE_TIMEOUT_MS` | - | `300000` | 非流式请求等待首字节超时（毫秒） |
+| `UPSTREAM_STREAM_FIRST_BYTE_TIMEOUT_MS` | - | `300000` | 流式请求等待首字节超时（毫秒） |
+| `UPSTREAM_RESPONSE_IDLE_TIMEOUT_MS` | - | `300000` | 流式响应体空闲超时（毫秒），`0` 关闭 |
+| `DEBUG_DB_MAX_RECORDS` | - | `50000` | 请求日志最大保留行数，超额自动清理 |
+
+单容器 SQLite 启动：
 ```bash
 docker run -d \
   --name lrs \
@@ -286,7 +336,7 @@ docker run -d \
   ghcr.io/gojam11/llmrelayservice:main
 ```
 
-### 2. 搭配独立 PostgreSQL（多实例 / 高并发场景）
+搭配独立 PostgreSQL：
 ```bash
 docker run -d \
   --name lrs \
@@ -295,51 +345,6 @@ docker run -d \
   -e DATABASE_URL=postgresql://user:password@host:5432/lrs_db \
   ghcr.io/gojam11/llmrelayservice:main
 ```
-
----
-
-## Web 控制台
-
-访问根路径 `http://localhost:3300` 即可进入可视化仪表盘：
-
-| 路由全景与自愈策略 | 模型目录与自定义计价 | 请求审计与全文明细 |
-|:---:|:---:|:---:|
-| ![路由配置](docs/screenshots/lrs-routing.png) | ![模型目录](docs/screenshots/lrs-models.png) | ![请求日志](docs/screenshots/lrs-logs.png) |
-
-*   **仪表盘（Monitor）**：首字延迟（TTFT）、缓存命中率分布、Token 趋势与渠道调用占比；
-*   **渠道管理（Providers）**：渠道启停、优先级设置、连通性探测、24h 模型自动同步与批量导入导出；
-*   **路由中心（Routes）**：虚拟别名（Alias）映射、多目标绑定、故障转移策略（重试与 Fallback 链条）；
-*   **模型管理（Models）**：上下文长度、输入/输出/缓存单价查阅与逐模型手动覆盖；
-*   **请求日志（Logs）**：支持 Live 模式、原始/转发/响应全文查看、请求 Header 溯源与成本公式拆解；
-*   **子密钥（Keys）**：按应用分发 API Key、设置模型白名单与美元硬预算限制。
-
----
-
-## 环境变量配置
-
-| 环境变量 | 必填 | 默认值 | 详细说明 |
-| :--- | :---: | :---: | :--- |
-| `GATEWAY_API_KEY` | ✅ | - | 全局管理员密钥，既是网关调用凭据也是控制台登录密码 |
-| `DATABASE_URL` | ✅ | - | 数据库连接串。SQLite: `sqlite:./data/llm-relay.db`；PostgreSQL: `postgresql://...` |
-| `PORT` | - | `3300` | 服务监听端口 |
-| `UPSTREAM_DEFAULT_FIRST_BYTE_TIMEOUT_MS` | - | `300000` | 普通非流式请求等待首字节响应超时（毫秒） |
-| `UPSTREAM_STREAM_FIRST_BYTE_TIMEOUT_MS` | - | `300000` | 流式请求等待首字节响应超时（毫秒） |
-| `UPSTREAM_RESPONSE_IDLE_TIMEOUT_MS` | - | `300000` | 流式响应 body 空闲等待超时（毫秒），`0` 为关闭 |
-| `DEBUG_DB_MAX_RECORDS` | - | `50000` | 本地日志最大保留行数，超额自动回滚清理 |
-
----
-
-## OpenAPI 管理面
-
-LRS 提供标准且全面的 Headless 管理接口（`/api/v1/*`），支持通过脚本、CLI、Raycast 或 AI Agent 进行远程自动化管控。  
-所有管理接口均使用 `Authorization: Bearer $GATEWAY_API_KEY` 鉴权：
-
-*   `GET/POST/PATCH/DELETE /api/v1/providers`：渠道配置管理与探活；
-*   `GET/POST/PATCH/DELETE /api/v1/aliases`：虚拟模型别名与多目标绑定；
-*   `GET/PATCH /api/v1/settings/failover`：动态调整故障转移与重试规则；
-*   `GET/POST/PUT/DELETE /api/v1/keys`：管理子 API Key、模型白名单与费用额度；
-*   `GET /api/v1/requests` & `GET /api/v1/requests/:id`：审计日志与请求详情拉取；
-*   `GET /api/v1/stats/overview`：用量与性能数据聚合。
 
 ---
 

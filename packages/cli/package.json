@@ -1,0 +1,44 @@
+{
+  "name": "lrs-cli",
+  "version": "0.1.0",
+  "description": "Official CLI for LLM Relay Service (LRS) — manage providers, aliases, API keys, quotas, failover, logs, and MCP configs from your terminal or AI agent.",
+  "license": "SEE LICENSE IN LICENSE",
+  "type": "module",
+  "bin": {
+    "lrs": "./dist/index.js"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/GoJam11/LLMRelayService.git",
+    "directory": "packages/cli"
+  },
+  "homepage": "https://github.com/GoJam11/LLMRelayService",
+  "keywords": [
+    "llm",
+    "ai-gateway",
+    "lrs",
+    "openai",
+    "anthropic",
+    "mcp",
+    "openapi",
+    "cli",
+    "agent"
+  ],
+  "scripts": {
+    "build": "bun build src/index.ts --outfile dist/index.js --target node --format esm && chmod +x dist/index.js && cp ../../LICENSE ./LICENSE",
+    "typecheck": "tsc --noEmit",
+    "prepublishOnly": "bun run typecheck && bun run build"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.8.3"
+  }
+}

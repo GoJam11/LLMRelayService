@@ -24,6 +24,22 @@ export default defineConfig({
         target: "http://127.0.0.1:3300",
         changeOrigin: true,
       },
+      "/api/v1": {
+        target: "http://127.0.0.1:3300",
+        changeOrigin: true,
+      },
+      "/openapi.json": {
+        target: "http://127.0.0.1:3300",
+        changeOrigin: true,
+      },
+      "/llms.txt": {
+        target: "http://127.0.0.1:3300",
+        changeOrigin: true,
+      },
+      "/mcp": {
+        target: "http://127.0.0.1:3300",
+        changeOrigin: true,
+      },
     },
   },
   resolve: {

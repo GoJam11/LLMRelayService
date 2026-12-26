@@ -1,5 +1,6 @@
 const DEFAULT_CORS_ALLOW_HEADERS = [
   'Content-Type',
+  'Accept',
   'Authorization',
   'X-API-Key',
   'Anthropic-Version',
@@ -9,11 +10,15 @@ const DEFAULT_CORS_ALLOW_HEADERS = [
   'OpenAI-Organization',
   'OpenAI-Project',
   'X-Request-ID',
+  'Mcp-Session-Id',
+  'MCP-Protocol-Version',
+  'Last-Event-ID',
 ].join(', ');
 
 const CORS_BASE_HEADERS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
+  'Access-Control-Expose-Headers': 'Mcp-Session-Id, MCP-Protocol-Version',
   'Access-Control-Max-Age': '86400',
 };
 

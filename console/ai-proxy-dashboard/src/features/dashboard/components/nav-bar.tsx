@@ -15,7 +15,7 @@ const PAGE_SUBTITLE: Record<Page, string> = {
   keys: "密钥管理",
   routes: "路由",
   settings: "配置",
-  api: "API 文档",
+  api: "Agent 与 API",
   design: "设计规范展厅",
 }
 

@@ -6,6 +6,7 @@ WORKDIR /app
 # Install dependencies (workspace-aware)
 COPY package.json bun.lock bunfig.toml ./
 COPY console/ai-proxy-dashboard/package.json ./console/ai-proxy-dashboard/
+COPY packages/cli/package.json ./packages/cli/
 RUN bun install --frozen-lockfile
 
 # Copy source and build frontend static assets
