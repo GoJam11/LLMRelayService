@@ -348,7 +348,7 @@ export function ApiDocsPage() {
   const openApiUrl = discovery?.openapiUrl ?? `${ORIGIN}/openapi.json`
   const llmsTxtUrl = discovery?.llmsTxtUrl ?? `${ORIGIN}/llms.txt`
   const cliCommand = discovery?.cliCommand ?? "lrs"
-  const cliPackage = discovery?.cliPackage ?? "lrs-cli"
+  const cliPackage = discovery?.cliPackage ?? "@gojam26/lrs-cli"
 
   const endpoints = useMemo<NormalizedEndpoint[]>(() => {
     if (!spec?.paths) return []

@@ -1,16 +1,16 @@
 ---
 name: llmrelayservice-openapi
-description: Use when Codex needs to inspect or manage a running LLMRelayService instance via its OpenAPI 3.1 discovery endpoints (`/openapi.json`, `/llms.txt`), Remote MCP (`/mcp`), `lrs-cli`, or `/api/v1/*` management API — including providers, models, aliases, managed API keys, quotas, failover/timeout settings, request logs, and stats.
+description: Use when Codex needs to inspect or manage a running LLMRelayService instance via its OpenAPI 3.1 discovery endpoints (`/openapi.json`, `/llms.txt`), Remote MCP (`/mcp`), `@gojam26/lrs-cli`, or `/api/v1/*` management API — including providers, models, aliases, managed API keys, quotas, failover/timeout settings, request logs, and stats.
 ---
 
 # LLMRelayService Agent & OpenAPI Guide
 
-LRS uses a **Single Source of Truth** (`src/management-schema.ts`) to drive `/openapi.json`, `/llms.txt`, `/api/v1/*`, Remote MCP (`/mcp`), and `lrs-cli`. Always discover live schemas from the running server instead of relying on memorized payloads.
+LRS uses a **Single Source of Truth** (`src/management-schema.ts`) to drive `/openapi.json`, `/llms.txt`, `/api/v1/*`, Remote MCP (`/mcp`), and `@gojam26/lrs-cli`. Always discover live schemas from the running server instead of relying on memorized payloads.
 
 ## Preferred Access Order
 
 1. **Remote MCP (`/mcp`)** if already configured in the agent host (stateless Streamable HTTP, `Authorization: Bearer <GATEWAY_API_KEY>` or `x-api-key`). Note that `get_provider` redacts `auth.value` by default on MCP.
-2. **CLI (`lrs-cli`, command `lrs`)**:
+2. **CLI (`@gojam26/lrs-cli`, command `lrs`)**:
    - `lrs auth login --url <BASE_URL> --token <GATEWAY_API_KEY>`
    - `lrs status`, `lrs providers list`, `lrs aliases list`, `lrs stats --range 24h`, `lrs logs list --limit 10`
    - `lrs schema [operationId] [--live]` to inspect exact request/response schemas

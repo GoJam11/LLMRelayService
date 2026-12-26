@@ -1,5 +1,5 @@
 {
-  "name": "lrs-cli",
+  "name": "@gojam26/lrs-cli",
   "version": "0.1.0",
   "description": "Official CLI for LLM Relay Service (LRS) — manage providers, aliases, API keys, quotas, failover, logs, and MCP configs from your terminal or AI agent.",
   "license": "SEE LICENSE IN LICENSE",

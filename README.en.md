@@ -13,7 +13,7 @@
 
 If you juggle **OpenAI, Claude, Gemini, DeepSeek, third-party relays, free-tier APIs, or local models** across **Cherry Studio, Chatbox, Immersive Translate, Raycast, Cursor, Claude Code, Codex**, and multiple devices — **LRS pulls everything under one roof**.
 
-Enter each upstream API key once inside LRS, then point all your apps and devices at your single gateway URL. LRS handles **automatic backup failover, friendly model aliases, accurate CNY/USD cost tracking with Prompt Cache pricing, and per-app spending caps**. Better yet, it ships with an **Agent-Native control plane** — **npm CLI (`lrs-cli`), Remote MCP (`/mcp`), OpenAPI 3.1 (`/openapi.json`), and `/llms.txt`** — all generated from **one single schema source of truth**.
+Enter each upstream API key once inside LRS, then point all your apps and devices at your single gateway URL. LRS handles **automatic backup failover, friendly model aliases, accurate CNY/USD cost tracking with Prompt Cache pricing, and per-app spending caps**. Better yet, it ships with an **Agent-Native control plane** — **npm CLI (`@gojam26/lrs-cli`), Remote MCP (`/mcp`), OpenAPI 3.1 (`/openapi.json`), and `/llms.txt`** — all generated from **one single schema source of truth**.
 
 ![LRS Monitoring Dashboard](docs/screenshots/lrs-monitor.png)
 
@@ -23,7 +23,7 @@ Enter each upstream API key once inside LRS, then point all your apps and device
 > - **Zero Ops**: Native SQLite single-file database; starts in 5 seconds with Docker (PostgreSQL also supported for scale).
 > - **Peace of Mind on Spend**: Issue separate sub-keys per app, device, or friend with **model allowlists and hard USD spending caps**.
 > - **Always On**: Automatic retries and silent failover to backup channels or models whenever an upstream returns 429, 5xx, or times out.
-> - **Agent-Native SSOT**: Web Console, CLI (`lrs-cli`), Remote MCP (`/mcp`), OpenAPI 3.1 (`/openapi.json`), and `/llms.txt` all derive from `src/management-schema.ts` — zero schema drift.
+> - **Agent-Native SSOT**: Web Console, CLI (`@gojam26/lrs-cli`), Remote MCP (`/mcp`), OpenAPI 3.1 (`/openapi.json`), and `/llms.txt` all derive from `src/management-schema.ts` — zero schema drift.
 
 ---
 
@@ -49,7 +49,7 @@ Enter each upstream API key once inside LRS, then point all your apps and device
 | **Long, inconsistent model IDs** across providers | **Virtual model aliases**: expose clean names like `fast`, `writing`, `translate`, or `code` backed by ordered target chains |
 | **Opaque AI spending** across apps, models, and cached prompts | **CNY/USD cost ledger**: one-click currency switch in the navbar, accurate Anthropic 5m/1h cache write/read accounting |
 | **Sharing keys without fear of runaway bills** | **Per-key allowlists & hard USD quotas**: returns HTTP 429 immediately when a budget is hit |
-| **Managing via scripts or AI assistants** without clicking through a browser | **CLI (`lrs-cli`) + Remote MCP (`/mcp`) + OpenAPI 3.1 (`/openapi.json`) + `/llms.txt`** |
+| **Managing via scripts or AI assistants** without clicking through a browser | **CLI (`@gojam26/lrs-cli`) + Remote MCP (`/mcp`) + OpenAPI 3.1 (`/openapi.json`) + `/llms.txt`** |
 | **Protocol quirks in coding agents** (Codex Responses API, Claude Code proxy cloaking) | Built-in **Responses ↔ Chat Completions translation** and **Claude Code compat mode** |
 
 ---
@@ -207,7 +207,7 @@ All 33 management API contracts live in one dependency-free module (`src/managem
 - **HTTP Management Routes** (`/api/v1/*`, compile-time exhaustive handler check)
 - **Remote MCP Tools** (`/mcp`, Streamable HTTP)
 - **Console Agent & API Hub** (fetches `/api/v1/openapi.json` live — zero hardcoded endpoint lists)
-- **Official npm CLI** (`packages/cli` → `lrs-cli`, sharing the exact same schema)
+- **Official npm CLI** (`packages/cli` → `@gojam26/lrs-cli`, sharing the exact same schema)
 
 ---
 
@@ -215,12 +215,12 @@ All 33 management API contracts live in one dependency-free module (`src/managem
 
 Let scripts, terminal workflows, and AI agents inspect and configure LRS directly — no browser automation required.
 
-### 1. Official CLI (`lrs-cli`)
+### 1. Official CLI (`@gojam26/lrs-cli`)
 
 Source lives in `packages/cli/` with zero runtime dependencies (Node.js ≥ 18 or Bun):
 
 ```bash
-npm install -g lrs-cli
+npm install -g @gojam26/lrs-cli
 
 # Save credentials (0600 permissions, multi-profile support)
 lrs auth login --url http://localhost:3300 --token <GATEWAY_API_KEY>

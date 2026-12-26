@@ -1,4 +1,4 @@
-name: Publish lrs-cli to npm
+name: Publish @gojam26/lrs-cli to npm
 
 on:
   push:

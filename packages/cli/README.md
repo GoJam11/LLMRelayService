@@ -1,4 +1,4 @@
-# lrs-cli
+# @gojam26/lrs-cli
 
 Official command-line interface for **LLM Relay Service (LRS)** — manage your multi-API AI gateway, virtual model aliases, sub API keys, spending quotas, failover policies, request logs, and Remote MCP configs directly from your terminal or AI agent.
 
@@ -8,9 +8,9 @@ Official command-line interface for **LLM Relay Service (LRS)** — manage your 
 ## Install
 
 ```bash
-npm install -g lrs-cli
+npm install -g @gojam26/lrs-cli
 # or run without installing
-npx lrs-cli status
+npx @gojam26/lrs-cli status
 ```
 
 ## Quick Start

@@ -8,7 +8,7 @@
  *   3. HTTP `/api/v1/*` routes (`src/openapi-routes.ts`)
  *   4. Remote MCP `/mcp` tools (`src/mcp-routes.ts`)
  *   5. Console Agent & API Hub (`ApiDocsPage`, fetched live from `/api/v1/openapi.json`)
- *   6. CLI package (`packages/cli`, `lrs-cli`)
+ *   6. CLI package (`packages/cli`, `@gojam26/lrs-cli`)
  */
 
 export type HttpMethod = 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
@@ -1420,7 +1420,7 @@ export function buildOpenApiDocument(ctx: DiscoveryContext = {}): Record<string,
       title: 'LLM Relay Service (LRS) Management API',
       version,
       description:
-        'Single-source-of-truth management API for LRS. Powers HTTP /api/v1/*, Remote MCP (/mcp), CLI (lrs-cli), OpenAPI discovery (/openapi.json), llms.txt, and the Web Console.',
+        'Single-source-of-truth management API for LRS. Powers HTTP /api/v1/*, Remote MCP (/mcp), CLI (@gojam26/lrs-cli), OpenAPI discovery (/openapi.json), llms.txt, and the Web Console.',
     },
     servers: [
       {
@@ -1446,7 +1446,7 @@ export function buildOpenApiDocument(ctx: DiscoveryContext = {}): Record<string,
       llmsTxtUrl: `${origin}/llms.txt`,
       mcpUrl: `${origin}/mcp`,
       mcpTransport: 'streamable-http',
-      cliPackage: 'lrs-cli',
+      cliPackage: '@gojam26/lrs-cli',
       cliCommand: 'lrs',
       gatewayForwarding: {
         autoRoute: `${origin}/v1/*`,
@@ -1469,7 +1469,7 @@ export function buildLlmsTxt(ctx: DiscoveryContext = {}): string {
     '> Personal multi-API AI gateway, failover router, cost tracker, and agent-native management hub.',
     '',
     'This guide is generated automatically from `src/management-schema.ts` (the single source of truth).',
-    'AI agents can discover and manage this instance directly via OpenAPI, Remote MCP, or `lrs-cli` — no browser automation needed.',
+    'AI agents can discover and manage this instance directly via OpenAPI, Remote MCP, or `@gojam26/lrs-cli` — no browser automation needed.',
     '',
     '## Quick Discovery URLs',
     '',
@@ -1478,7 +1478,7 @@ export function buildLlmsTxt(ctx: DiscoveryContext = {}): string {
     `- llms.txt Guide (public): ${origin}/llms.txt`,
     `- Remote MCP (Streamable HTTP, auth required): ${origin}/mcp`,
     `- Management API base: ${origin}/api/v1`,
-    `- CLI package (npm): \`npm install -g lrs-cli\` (command: \`lrs\`)`,
+    `- CLI package (npm): \`npm install -g @gojam26/lrs-cli\` (command: \`lrs\`)`,
     '',
     '## Authentication',
     '',
@@ -1516,7 +1516,7 @@ export function buildLlmsTxt(ctx: DiscoveryContext = {}): string {
     '## CLI Quickstart',
     '',
     '```bash',
-    `npm install -g lrs-cli`,
+    `npm install -g @gojam26/lrs-cli`,
     `lrs auth login --url ${origin} --token <GATEWAY_API_KEY>`,
     `lrs status`,
     `lrs providers list`,

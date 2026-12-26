@@ -13,7 +13,7 @@
 
 如果你同时拥有 **OpenAI、Claude、Gemini、DeepSeek、各种中转站、免费额度/公益站或本地模型**，并在 **Cherry Studio、Chatbox、沉浸式翻译、Raycast、Cursor、Claude Code、Codex** 等十几个工具里到处粘贴 API Key —— **LRS 就是帮你把它们收拢在一起的轻量个人网关**。
 
-你只需要把所有真实上游 Key 填进 LRS 一次，所有设备和应用统一连接你的 LRS 地址。它会自动帮你**切换备用渠道、按别名路由模型、核算 CNY/USD 账单与 Prompt Cache 费用、防止失控额度刷爆余额**；同时原生支持 **npm CLI (`lrs-cli`)、Remote MCP (`/mcp`) 和自描述 OpenAPI 3.1 (`/openapi.json` / `/llms.txt`)**，让 AI 也能直接帮你管好它。
+你只需要把所有真实上游 Key 填进 LRS 一次，所有设备和应用统一连接你的 LRS 地址。它会自动帮你**切换备用渠道、按别名路由模型、核算 CNY/USD 账单与 Prompt Cache 费用、防止失控额度刷爆余额**；同时原生支持 **npm CLI (`@gojam26/lrs-cli`)、Remote MCP (`/mcp`) 和自描述 OpenAPI 3.1 (`/openapi.json` / `/llms.txt`)**，让 AI 也能直接帮你管好它。
 
 ![LRS 监控仪表盘](docs/screenshots/lrs-monitor.png)
 
@@ -23,7 +23,7 @@
 > - **零运维负担**：原生 SQLite 单文件数据库，一条 Docker 命令 5 秒跑起（高并发也可无缝接 PostgreSQL）；
 > - **真正省心省钱**：分设备/应用发子 Key，支持**模型白名单 + 美元费用硬额度**，再也不怕某个插件或 Agent 死循环刷爆账单；
 > - **稳如磐石**：一个渠道限流（429）、超时或报错，后台自动无缝切到备用渠道或备用模型，聊天与工作不中断；
-> - **Agent-Native 架构**：Web 控制台、CLI (`lrs-cli`)、Remote MCP (`/mcp`)、OpenAPI 3.1 (`/openapi.json`) 与 `/llms.txt` **全部由单一 Schema 源 (`src/management-schema.ts`) 自动驱动，零同步漂移**。
+> - **Agent-Native 架构**：Web 控制台、CLI (`@gojam26/lrs-cli`)、Remote MCP (`/mcp`)、OpenAPI 3.1 (`/openapi.json`) 与 `/llms.txt` **全部由单一 Schema 源 (`src/management-schema.ts`) 自动驱动，零同步漂移**。
 
 ---
 
@@ -207,7 +207,7 @@ flowchart TD
 - **HTTP 管理面路由**（`/api/v1/*`，TypeScript 编译期强制穷举校验 handler）
 - **Remote MCP 工具定义与执行**（`/mcp`，Streamable HTTP）
 - **控制台「Agent 与 API」页**（运行时实时拉取 `/api/v1/openapi.json`，零硬编码列表）
-- **官方 npm CLI**（`packages/cli` → `lrs-cli`，直接复用同一份 Schema）
+- **官方 npm CLI**（`packages/cli` → `@gojam26/lrs-cli`，直接复用同一份 Schema）
 
 ---
 
@@ -215,13 +215,13 @@ flowchart TD
 
 LRS 让 AI 助手和脚本可以直接理解、查询并安全管理你的网关，无需模拟点击网页。
 
-### 1. 官方 CLI（`lrs-cli`）
+### 1. 官方 CLI（`@gojam26/lrs-cli`）
 
 源码位于仓库 `packages/cli/`，零运行时依赖，支持 Node.js ≥ 18 与 Bun：
 
 ```bash
 # 安装
-npm install -g lrs-cli
+npm install -g @gojam26/lrs-cli
 
 # 登录并保存配置（权限 0600，支持多 profile）
 lrs auth login --url http://localhost:3300 --token <GATEWAY_API_KEY>
