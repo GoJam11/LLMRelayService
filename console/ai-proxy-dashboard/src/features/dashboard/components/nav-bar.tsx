@@ -1,4 +1,4 @@
-import { Code2, LogOut, Palette, Settings } from "lucide-react"
+import { Code2, LogOut, Settings } from "lucide-react"
 import { useTranslation } from "react-i18next"
 
 import { setCurrency, useCurrency, type Currency } from "@/lib/currency"
@@ -121,15 +121,6 @@ export function NavBar({
           title="API"
         >
           <Code2 className="h-[15px] w-[15px]" />
-        </button>
-
-        <button
-          type="button"
-          onClick={() => onNavigate("design")}
-          className={cn(iconBtn, activePage === "design" && "border-primary bg-primary text-primary-foreground")}
-          title="组件与设计规范展厅"
-        >
-          <Palette className="h-[15px] w-[15px]" />
         </button>
 
         <button
