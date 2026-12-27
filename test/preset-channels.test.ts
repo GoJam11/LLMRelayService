@@ -3,12 +3,13 @@ import { BUILTIN_PROVIDERS } from '../src/builtin-providers';
 import { matchPreset, PRESET_CHANNELS } from '../console/ai-proxy-dashboard/src/features/dashboard/components/providers-page';
 
 describe('preset channels', () => {
-  it('includes unified Vercel, CommandCode, DeepSeek, and Volcengine presets without duplicate ids', () => {
+  it('includes unified Vercel, CommandCode, DeepSeek, Volcengine, and CLIProxyAPI presets without duplicate ids', () => {
     const ids = PRESET_CHANNELS.map((preset) => preset.id);
     expect(ids).toContain('vercel');
     expect(ids).toContain('commandcode');
     expect(ids).toContain('deepseek');
     expect(ids).toContain('volcengine-ark');
+    expect(ids).toContain('cliproxyapi');
 
     const uniqueIds = new Set(ids);
     expect(uniqueIds.size).toBe(ids.length);
@@ -23,6 +24,7 @@ describe('preset channels', () => {
       expect(frontend?.baseUrl).toBe(backend.baseUrl);
       expect(frontend?.suggestedName).toBe(backend.suggestedName);
       expect(frontend?.capabilities?.quota).toBe(backend.capabilities.quota);
+      expect(frontend?.capabilities?.claudeCodeCompat ?? false).toBe(backend.capabilities.claudeCodeCompat ?? false);
       expect(frontend?.matchBaseUrls ?? []).toEqual([...(backend.matchBaseUrls ?? [])]);
       expect(frontend?.endpoints.map((ep) => ({
         type: ep.type,
@@ -76,5 +78,16 @@ describe('preset channels', () => {
     const dsAnthropic = matchPreset('anthropic', 'https://api.deepseek.com/anthropic');
     expect(dsAnthropic?.id).toBe('deepseek');
     expect(dsAnthropic?.capabilities?.quota).toBe(true);
+  });
+
+  it('exposes CLIProxyAPI (CPA) with claudeCodeCompat and never auto-matches arbitrary URLs', () => {
+    const cpa = PRESET_CHANNELS.find((preset) => preset.id === 'cliproxyapi');
+    expect(cpa).toBeDefined();
+    expect(cpa?.baseUrl).toBe('');
+    expect(cpa?.capabilities?.quota).toBe(false);
+    expect(cpa?.capabilities?.claudeCodeCompat).toBe(true);
+    expect(matchPreset('openai', 'https://cliproxyapi.example.com/v1')).toBeNull();
+    expect(matchPreset('anthropic', 'https://cliproxyapi.example.com')).toBeNull();
+    expect(matchPreset('openai', '')).toBeNull();
   });
 });

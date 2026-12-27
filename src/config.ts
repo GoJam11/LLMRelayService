@@ -5,7 +5,6 @@ import {
   getBuiltinEndpointForType,
   getBuiltinProviderAliasInfo,
   getBuiltinProviderById,
-  isMatchingBuiltinEndpointUrl,
   matchBuiltinProvider,
   resolveBuiltinProviderForConfig,
   type ProviderChannelKind,
@@ -899,19 +898,41 @@ function buildNormalizedEntry(payload: ProviderMutationInput, existingEntry?: Co
 
   if (resolvedBuiltin) {
     if (payload.endpoints !== undefined && payload.endpoints !== null) {
-      const requestedEndpoints = normalizeEndpointsList(payload.endpoints);
-      endpoints = requestedEndpoints.map((ep) => {
-        const builtinEp = getBuiltinEndpointForType(resolvedBuiltin!, ep.type);
+      if (!Array.isArray(payload.endpoints) || payload.endpoints.length === 0) {
+        throw new Error('endpoints 至少需要配置一个协议端点');
+      }
+      const seen = new Set<UpstreamType>();
+      endpoints = payload.endpoints.map((item, i) => {
+        if (!item || typeof item !== 'object' || Array.isArray(item)) {
+          throw new Error(`endpoints[${i}] 必须是对象`);
+        }
+        const record = item as Record<string, unknown>;
+        const epType = normalizeProviderType(record.type);
+        if (seen.has(epType)) {
+          throw new Error(`endpoints 中存在重复的协议类型: ${epType}`);
+        }
+        seen.add(epType);
+        const builtinEp = getBuiltinEndpointForType(resolvedBuiltin!, epType);
         if (!builtinEp) {
-          throw new Error(`内置渠道 "${resolvedBuiltin!.label}" 不支持 ${ep.type} 协议，如需自定义请切换为自定义渠道`);
+          throw new Error(`内置渠道 "${resolvedBuiltin!.label}" 不支持 ${epType} 协议，如需自定义请切换为自定义渠道`);
         }
-        if (!isMatchingBuiltinEndpointUrl(builtinEp, ep.targetBaseUrl)) {
-          throw new Error(`内置渠道 "${resolvedBuiltin!.label}" 的 ${ep.type} 目标地址已锁定为 ${builtinEp.baseUrl}，如需修改请切换为自定义渠道`);
+        const rawUrl = normalizeOptionalString(record.targetBaseUrl);
+        let resolvedUrl: string;
+        if (rawUrl) {
+          resolvedUrl = normalizeTargetBaseUrl(rawUrl);
+        } else if (builtinEp.baseUrl) {
+          resolvedUrl = builtinEp.baseUrl;
+        } else {
+          throw new Error(`内置渠道 "${resolvedBuiltin!.label}" 的 ${epType} 协议需要填写目标地址 (targetBaseUrl)`);
         }
+        const authHeader =
+          record.authHeader === undefined || record.authHeader === null || record.authHeader === ''
+            ? builtinEp.defaultAuthHeader
+            : normalizeAuthHeader(record.authHeader, epType);
         return {
           type: builtinEp.type,
-          targetBaseUrl: builtinEp.baseUrl,
-          authHeader: ep.authHeader ?? builtinEp.defaultAuthHeader,
+          targetBaseUrl: resolvedUrl,
+          authHeader,
         };
       });
     } else if (payload.type !== undefined || payload.targetBaseUrl !== undefined) {
@@ -922,43 +943,53 @@ function buildNormalizedEntry(payload: ProviderMutationInput, existingEntry?: Co
       if (!builtinEp) {
         throw new Error(`内置渠道 "${resolvedBuiltin.label}" 不支持 ${requestedType} 协议，如需修改请切换为自定义渠道`);
       }
-      if (payload.targetBaseUrl !== undefined) {
-        const requestedUrl = normalizeTargetBaseUrl(payload.targetBaseUrl);
-        if (!isMatchingBuiltinEndpointUrl(builtinEp, requestedUrl)) {
-          throw new Error(`内置渠道 "${resolvedBuiltin.label}" 的目标地址已锁定为 ${builtinEp.baseUrl}，如需修改请切换为自定义渠道`);
-        }
+      const rawUrl = payload.targetBaseUrl !== undefined ? normalizeOptionalString(payload.targetBaseUrl) : undefined;
+      let resolvedUrl: string;
+      if (rawUrl) {
+        resolvedUrl = normalizeTargetBaseUrl(rawUrl);
+      } else if (builtinEp.baseUrl) {
+        resolvedUrl = builtinEp.baseUrl;
+      } else {
+        throw new Error(`内置渠道 "${resolvedBuiltin.label}" 需要填写目标地址 (targetBaseUrl)`);
       }
       endpoints = [
         {
           type: builtinEp.type,
-          targetBaseUrl: builtinEp.baseUrl,
+          targetBaseUrl: resolvedUrl,
           authHeader: builtinEp.defaultAuthHeader,
         },
       ];
     } else if (existingEntry) {
       const existingEps = getProviderEndpoints(existingEntry);
-      const allMatchBuiltin = existingEps.every((ep) => {
-        const builtinEp = getBuiltinEndpointForType(resolvedBuiltin!, ep.type);
-        return builtinEp != null && isMatchingBuiltinEndpointUrl(builtinEp, ep.targetBaseUrl);
-      });
-      if (allMatchBuiltin && existingEps.length > 0) {
+      const allSupportedByBuiltin = existingEps.length > 0 && existingEps.every((ep) =>
+        getBuiltinEndpointForType(resolvedBuiltin!, ep.type) != null,
+      );
+      if (allSupportedByBuiltin) {
         endpoints = existingEps.map((ep) => {
           const builtinEp = getBuiltinEndpointForType(resolvedBuiltin!, ep.type)!;
           return {
             type: builtinEp.type,
-            targetBaseUrl: builtinEp.baseUrl,
+            targetBaseUrl: ep.targetBaseUrl,
             authHeader: ep.authHeader ?? builtinEp.defaultAuthHeader,
           };
         });
       } else {
-        endpoints = resolvedBuiltin.endpoints.map((ep) => ({
-          type: ep.type,
-          targetBaseUrl: ep.baseUrl,
-          authHeader: ep.defaultAuthHeader,
-        }));
+        endpoints = resolvedBuiltin.endpoints.map((ep) => {
+          if (!ep.baseUrl) {
+            throw new Error(`内置渠道 "${resolvedBuiltin!.label}" 没有固定默认地址，请提供 targetBaseUrl 或 endpoints`);
+          }
+          return {
+            type: ep.type,
+            targetBaseUrl: ep.baseUrl,
+            authHeader: ep.defaultAuthHeader,
+          };
+        });
       }
     } else if (requestedLegacyPreferredType) {
       const builtinEp = getBuiltinEndpointForType(resolvedBuiltin, requestedLegacyPreferredType) ?? resolvedBuiltin.endpoints[0]!;
+      if (!builtinEp.baseUrl) {
+        throw new Error(`内置渠道 "${resolvedBuiltin.label}" 没有固定默认地址，请提供 targetBaseUrl 或 endpoints`);
+      }
       endpoints = [
         {
           type: builtinEp.type,
@@ -967,11 +998,16 @@ function buildNormalizedEntry(payload: ProviderMutationInput, existingEntry?: Co
         },
       ];
     } else {
-      endpoints = resolvedBuiltin.endpoints.map((ep) => ({
-        type: ep.type,
-        targetBaseUrl: ep.baseUrl,
-        authHeader: ep.defaultAuthHeader,
-      }));
+      endpoints = resolvedBuiltin.endpoints.map((ep) => {
+        if (!ep.baseUrl) {
+          throw new Error(`内置渠道 "${resolvedBuiltin!.label}" 没有固定默认地址，请提供 targetBaseUrl 或 endpoints`);
+        }
+        return {
+          type: ep.type,
+          targetBaseUrl: ep.baseUrl,
+          authHeader: ep.defaultAuthHeader,
+        };
+      });
     }
   } else if (payload.endpoints !== undefined && payload.endpoints !== null) {
     endpoints = normalizeEndpointsList(payload.endpoints);
@@ -1047,8 +1083,9 @@ function buildNormalizedEntry(payload: ProviderMutationInput, existingEntry?: Co
   const autoSyncModels = payload.autoSyncModels === undefined
     ? (existingEntry?.autoSyncModels ?? false)
     : payload.autoSyncModels === true;
-  // Claude Code 伪装对支持 anthropic 协议的渠道生效，不再支持 anthropic 时自动丢弃。
-  const claudeCodeCompat = hasAnthropic && (payload.claudeCodeCompat === undefined
+  // Claude Code 伪装作为内置适配器特征（如 CLIProxyAPI / CPA），仅对该类适配器且启用 anthropic 协议时生效。
+  const supportsClaudeCodeCompat = resolvedBuiltin?.capabilities.claudeCodeCompat === true;
+  const claudeCodeCompat = hasAnthropic && supportsClaudeCodeCompat && (payload.claudeCodeCompat === undefined
     ? (existingEntry?.claudeCodeCompat ?? false)
     : payload.claudeCodeCompat === true);
   // 启用状态由独立的 toggle 接口维护，编辑保存不带 enabled 时必须沿用原值，

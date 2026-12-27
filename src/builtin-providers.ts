@@ -12,6 +12,8 @@ export type BuiltinProviderAuthHeader = 'authorization' | 'x-api-key';
 
 export interface BuiltinProviderCapabilities {
   quota: boolean;
+  /** Adapter supports moving Anthropic system prompts into the first user turn (e.g. CLIProxyAPI / CPA). */
+  claudeCodeCompat?: boolean;
 }
 
 export interface BuiltinProviderEndpoint {
@@ -183,6 +185,30 @@ export const BUILTIN_PROVIDERS: readonly BuiltinProviderDefinition[] = [
       },
     ],
   },
+  {
+    id: 'cliproxyapi',
+    label: 'CLIProxyAPI (CPA)',
+    type: 'openai',
+    baseUrl: '',
+    suggestedName: 'cpa',
+    defaultAuthHeader: 'authorization',
+    iconText: 'CPA',
+    iconBg: '#f3e8ff',
+    iconFg: '#7c3aed',
+    capabilities: { quota: false, claudeCodeCompat: true },
+    endpoints: [
+      {
+        type: 'openai',
+        baseUrl: '',
+        defaultAuthHeader: 'authorization',
+      },
+      {
+        type: 'anthropic',
+        baseUrl: '',
+        defaultAuthHeader: 'x-api-key',
+      },
+    ],
+  },
 ];
 
 interface BuiltinProviderLegacyAlias {
@@ -255,7 +281,10 @@ export function isMatchingBuiltinEndpointUrl(
   const normalizedTarget = normalizeBuiltinBaseUrl(targetBaseUrl);
   if (!normalizedTarget) return false;
   const candidates = endpoint.matchBaseUrls ?? [endpoint.baseUrl];
-  return candidates.some((candidate) => normalizeBuiltinBaseUrl(candidate) === normalizedTarget);
+  return candidates.some((candidate) => {
+    const normalizedCandidate = normalizeBuiltinBaseUrl(candidate);
+    return normalizedCandidate.length > 0 && normalizedCandidate === normalizedTarget;
+  });
 }
 
 export function isMatchingBuiltinBaseUrl(
@@ -273,7 +302,10 @@ export function isMatchingBuiltinBaseUrl(
     return true;
   }
   const candidates = def.matchBaseUrls ?? [def.baseUrl];
-  return candidates.some((candidate) => normalizeBuiltinBaseUrl(candidate) === normalizedTarget);
+  return candidates.some((candidate) => {
+    const normalizedCandidate = normalizeBuiltinBaseUrl(candidate);
+    return normalizedCandidate.length > 0 && normalizedCandidate === normalizedTarget;
+  });
 }
 
 export function matchBuiltinProvider(type: string, targetBaseUrl: string): BuiltinProviderDefinition | null {

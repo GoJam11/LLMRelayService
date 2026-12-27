@@ -246,6 +246,7 @@ export const MANAGEMENT_COMPONENT_SCHEMAS: Record<string, JsonSchema> = {
         type: 'object',
         properties: {
           quota: { type: 'boolean' },
+          claudeCodeCompat: { type: 'boolean' },
         },
         required: ['quota'],
       },
@@ -357,7 +358,7 @@ export const MANAGEMENT_COMPONENT_SCHEMAS: Record<string, JsonSchema> = {
       },
       extraFields: { type: ['object', 'null'], additionalProperties: true },
       autoSyncModels: { type: 'boolean', description: 'When true, sync upstream /models on save and every 24h.' },
-      claudeCodeCompat: { type: 'boolean', description: 'Anthropic only. Move system prompt into the first user turn to bypass proxy cloaking.' },
+      claudeCodeCompat: { type: 'boolean', description: 'Anthropic only on adapters declaring capabilities.claudeCodeCompat (e.g. cliproxyapi). Move system prompt into the first user turn to bypass proxy cloaking.' },
       healthStatus: {
         type: 'string',
         enum: ['healthy', 'degraded', 'down', 'no-data'],
@@ -372,7 +373,7 @@ export const MANAGEMENT_COMPONENT_SCHEMAS: Record<string, JsonSchema> = {
       channelName: { type: 'string', description: 'Unique channel name (must start with alphanumeric; allows ., _, -).' },
       builtinProvider: {
         type: ['string', 'null'],
-        description: 'Optional built-in provider ID (e.g. "vercel"). When set, type and targetBaseUrl default to the registry values and are locked.',
+        description: 'Optional built-in adapter ID (e.g. "vercel", "cliproxyapi"). Provides default URLs, protocol features, and quota lookup; targetBaseUrl remains editable for proxies/mirrors.',
       },
       type: { type: 'string', enum: ['openai', 'anthropic'], default: 'openai' },
       targetBaseUrl: { type: 'string', description: 'Upstream base URL (include /v1 for OpenAI-compatible channels). Optional when builtinProvider or endpoints is provided.' },

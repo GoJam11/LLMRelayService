@@ -586,7 +586,7 @@ describe('fetchProviderQuota caching and error handling', () => {
 });
 
 describe('provider built-in/custom persistence and HTTP API', () => {
-  it('creates built-in vercel without targetBaseUrl, locks URL/type, and allows switching to custom', async () => {
+  it('creates built-in vercel without targetBaseUrl, allows custom proxy URLs and reset, and allows switching to custom', async () => {
     const created = await createProvider({
       channelName: CH_VERCEL,
       builtinProvider: 'vercel',
@@ -599,10 +599,22 @@ describe('provider built-in/custom persistence and HTTP API', () => {
     expect(created.type).toBe('openai');
     expect(created.targetBaseUrl).toBe('https://ai-gateway.vercel.sh/v1');
 
-    // Reject URL change while built-in
-    await expect(
-      updateProvider(CH_VERCEL, { targetBaseUrl: 'https://custom.example.com/v1' }),
-    ).rejects.toThrow(/目标地址已锁定/);
+    // Built-in adapter allows custom mirror/proxy URL while preserving adapter identity & capabilities
+    const proxied = await updateProvider(CH_VERCEL, {
+      targetBaseUrl: 'https://vercel-proxy.example.com/v1',
+    });
+    expect(proxied.channelKind).toBe('builtin');
+    expect(proxied.builtinProvider).toBe('vercel');
+    expect(proxied.supportsQuota).toBe(true);
+    expect(proxied.targetBaseUrl).toBe('https://vercel-proxy.example.com/v1');
+
+    // Reset back to default built-in URL
+    const reset = await updateProvider(CH_VERCEL, {
+      targetBaseUrl: 'https://ai-gateway.vercel.sh/v1',
+    });
+    expect(reset.channelKind).toBe('builtin');
+    expect(reset.builtinProvider).toBe('vercel');
+    expect(reset.targetBaseUrl).toBe('https://ai-gateway.vercel.sh/v1');
 
     // Switch built-in → custom with new URL
     const switched = await updateProvider(CH_VERCEL, {
@@ -647,6 +659,7 @@ describe('provider built-in/custom persistence and HTTP API', () => {
     expect(builtinsBody.data.some((b: any) => b.id === 'vercel' && b.capabilities.quota === true)).toBe(true);
     expect(builtinsBody.data.some((b: any) => b.id === 'commandcode' && b.capabilities.quota === true && b.endpoints.length === 2)).toBe(true);
     expect(builtinsBody.data.some((b: any) => b.id === 'deepseek' && b.capabilities.quota === true && b.endpoints.length === 2)).toBe(true);
+    expect(builtinsBody.data.some((b: any) => b.id === 'cliproxyapi' && b.capabilities.claudeCodeCompat === true && b.endpoints.length === 2)).toBe(true);
 
     await upsertConsoleProviderEntry(CH_LEGACY_DS, {
       type: 'openai',
@@ -770,6 +783,80 @@ describe('provider built-in/custom persistence and HTTP API', () => {
       ]);
     } finally {
       await deleteProvider('test-cc-unified');
+    }
+  });
+
+  it('supports cliproxyapi adapter with custom URLs and scopes claudeCodeCompat strictly to it', async () => {
+    await expect(
+      createProvider({
+        channelName: 'test-cpa-empty',
+        builtinProvider: 'cliproxyapi',
+        auth: { header: 'authorization', value: 'sk-cpa' },
+      }),
+    ).rejects.toThrow(/targetBaseUrl|endpoints/);
+
+    const createdCpa = await createProvider({
+      channelName: 'test-cpa-adapter',
+      builtinProvider: 'cliproxyapi',
+      endpoints: [
+        { type: 'openai', targetBaseUrl: 'https://cpa.example.com/v1', authHeader: 'authorization' },
+        { type: 'anthropic', targetBaseUrl: 'https://cpa.example.com', authHeader: 'x-api-key' },
+      ],
+      claudeCodeCompat: true,
+      auth: { header: 'authorization', value: 'sk-cpa' },
+    });
+    const createdCustom = await createProvider({
+      channelName: 'test-custom-no-compat',
+      builtinProvider: null,
+      type: 'anthropic',
+      targetBaseUrl: 'https://custom-anth.example.com',
+      claudeCodeCompat: true,
+      auth: { header: 'x-api-key', value: 'sk-anth' },
+    });
+    const createdBuiltinAnthropic = await createProvider({
+      channelName: 'test-anth-no-compat',
+      builtinProvider: 'anthropic',
+      claudeCodeCompat: true,
+      auth: { header: 'x-api-key', value: 'sk-anth-official' },
+    });
+    const boundFromCustom = await createProvider({
+      channelName: 'test-cpa-bind',
+      builtinProvider: null,
+      endpoints: [
+        { type: 'openai', targetBaseUrl: 'https://bind-cpa.example.com/v1', authHeader: 'authorization' },
+        { type: 'anthropic', targetBaseUrl: 'https://bind-cpa.example.com', authHeader: 'x-api-key' },
+      ],
+      auth: { header: 'authorization', value: 'sk-cpa-bind' },
+    });
+
+    try {
+      expect(createdCpa.channelKind).toBe('builtin');
+      expect(createdCpa.builtinProvider).toBe('cliproxyapi');
+      expect(createdCpa.supportsQuota).toBe(false);
+      expect(createdCpa.claudeCodeCompat).toBe(true);
+
+      // Non-CPA channels ignore/clear claudeCodeCompat
+      expect(createdCustom.claudeCodeCompat).toBe(false);
+      expect(createdBuiltinAnthropic.claudeCodeCompat).toBe(false);
+      expect(boundFromCustom.claudeCodeCompat).toBe(false);
+
+      // Binding existing custom dual-protocol channel to cliproxyapi preserves custom URLs
+      const rebound = await updateProvider('test-cpa-bind', {
+        builtinProvider: 'cliproxyapi',
+        claudeCodeCompat: true,
+      });
+      expect(rebound.channelKind).toBe('builtin');
+      expect(rebound.builtinProvider).toBe('cliproxyapi');
+      expect(rebound.claudeCodeCompat).toBe(true);
+      expect(rebound.endpoints).toEqual([
+        { type: 'openai', targetBaseUrl: 'https://bind-cpa.example.com/v1', authHeader: 'authorization' },
+        { type: 'anthropic', targetBaseUrl: 'https://bind-cpa.example.com', authHeader: 'x-api-key' },
+      ]);
+    } finally {
+      await deleteProvider('test-cpa-adapter');
+      await deleteProvider('test-custom-no-compat');
+      await deleteProvider('test-anth-no-compat');
+      await deleteProvider('test-cpa-bind');
     }
   });
 });

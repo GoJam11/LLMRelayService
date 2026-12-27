@@ -309,6 +309,7 @@ export type BuiltinProviderDefinition = {
   iconFg: string
   capabilities: {
     quota: boolean
+    claudeCodeCompat?: boolean
   }
   endpoints: BuiltinProviderEndpoint[]
 }

@@ -9,6 +9,7 @@ import {
   Search,
   Plus,
   RefreshCw,
+  RotateCcw,
   Server,
   Upload,
   X,
@@ -119,6 +120,7 @@ export type PresetChannel = {
   iconFg: string
   capabilities?: {
     quota: boolean
+    claudeCodeCompat?: boolean
   }
   endpoints: PresetChannelEndpoint[]
 }
@@ -267,6 +269,30 @@ export const PRESET_CHANNELS: PresetChannel[] = [
       },
     ],
   },
+  {
+    id: "cliproxyapi",
+    label: "CLIProxyAPI (CPA)",
+    type: "openai",
+    baseUrl: "",
+    suggestedName: "cpa",
+    defaultAuthHeader: "authorization",
+    iconText: "CPA",
+    iconBg: "#f3e8ff",
+    iconFg: "#7c3aed",
+    capabilities: { quota: false, claudeCodeCompat: true },
+    endpoints: [
+      {
+        type: "openai",
+        baseUrl: "",
+        defaultAuthHeader: "authorization",
+      },
+      {
+        type: "anthropic",
+        baseUrl: "",
+        defaultAuthHeader: "x-api-key",
+      },
+    ],
+  },
 ]
 
 function normalizeBaseUrl(value: string): string {
@@ -285,7 +311,10 @@ export function matchPreset(
       preset.endpoints.some((ep) => {
         if (ep.type !== type) return false
         const candidates = ep.matchBaseUrls ?? [ep.baseUrl]
-        return candidates.some((candidate) => normalizeBaseUrl(candidate) === target)
+        return candidates.some((candidate) => {
+          const normalized = normalizeBaseUrl(candidate)
+          return normalized.length > 0 && normalized === target
+        })
       }),
     ) ?? null
   )
@@ -365,12 +394,18 @@ function getProviderEndpointList(provider: ProviderInfo): Array<{
   ]
 }
 
-function endpointsFromPreset(preset: PresetChannel): EndpointFormRow[] {
-  return preset.endpoints.map((ep) => ({
-    type: ep.type,
-    targetBaseUrl: ep.baseUrl,
-    authHeader: ep.defaultAuthHeader === getDefaultAuthHeaderForType(ep.type) ? "auto" : ep.defaultAuthHeader,
-  }))
+function endpointsFromPreset(
+  preset: PresetChannel,
+  fallbackEndpoints?: readonly EndpointFormRow[],
+): EndpointFormRow[] {
+  return preset.endpoints.map((ep) => {
+    const fallbackUrl = fallbackEndpoints?.find((f) => f.type === ep.type)?.targetBaseUrl ?? ""
+    return {
+      type: ep.type,
+      targetBaseUrl: ep.baseUrl || fallbackUrl,
+      authHeader: ep.defaultAuthHeader === getDefaultAuthHeaderForType(ep.type) ? "auto" : ep.defaultAuthHeader,
+    }
+  })
 }
 
 function getDefaultAuthHeaderForType(type: ProviderFormState["type"]): ProviderFormState["authHeader"] {
@@ -512,6 +547,7 @@ function buildModels(rows: ModelRowState[]): ProviderModelInfo[] {
 function buildProviderPayload(
   state: ProviderFormState,
   mode: DialogMode,
+  presets: readonly PresetChannel[] = PRESET_CHANNELS,
 ): ProviderMutationPayload {
   const priorityText = state.priority.trim()
   const apiKey = state.apiKey.trim()
@@ -530,6 +566,12 @@ function buildProviderPayload(
       : state.authHeader,
   }
   const hasOpenAi = normalizedEndpoints.some((ep) => ep.type === "openai")
+  const hasAnthropic = normalizedEndpoints.some((ep) => ep.type === "anthropic")
+  const selectedPreset =
+    state.channelKind === "builtin" && state.builtinProvider
+      ? (presets.find((p) => p.id === state.builtinProvider) ?? null)
+      : null
+  const supportsClaudeCodeCompat = Boolean(selectedPreset?.capabilities?.claudeCodeCompat)
 
   const payload: ProviderMutationPayload = {
     channelName: state.channelName.trim(),
@@ -544,8 +586,8 @@ function buildProviderPayload(
     responsesMode: hasOpenAi ? state.responsesMode : null,
     extraFields: parseExtraJson(state.extraFieldsJson),
     autoSyncModels: state.autoSyncModels,
-    // 服务端对不含 anthropic 协议的渠道会强制关掉，这里直接传状态即可。
-    claudeCodeCompat: state.claudeCodeCompat,
+    // 仅对声明了 claudeCodeCompat 能力的内置适配器（如 CLIProxyAPI / CPA）且含 anthropic 协议时生效。
+    claudeCodeCompat: hasAnthropic && supportsClaudeCodeCompat ? state.claudeCodeCompat : false,
   }
 
   const explicitHeader = primary.authHeader
@@ -632,50 +674,73 @@ function ProtocolEndpointsEditor({
       </div>
 
       <div className="flex flex-col gap-2.5">
-        {endpoints.map((ep) => (
-          <div key={ep.type} className="flex flex-col gap-2 border border-border bg-muted/20 p-3">
-            <div className="flex items-center justify-between gap-2">
-              <span className="bg-accent px-2 py-0.5 text-[10.5px] font-semibold text-accent-foreground">
-                {typeLabels[ep.type]}
-              </span>
-              <div className="w-[180px]">
-                <Select
-                  value={ep.authHeader}
-                  onValueChange={(value) =>
-                    updateEndpoint(ep.type, { authHeader: value as EndpointFormRow["authHeader"] })
+        {endpoints.map((ep) => {
+          const defaultUrl = presetLocked
+            ? (builtinPreset?.endpoints.find((b) => b.type === ep.type)?.baseUrl ?? "")
+            : ""
+          const isModifiedFromDefault =
+            Boolean(defaultUrl) && normalizeBaseUrl(ep.targetBaseUrl) !== normalizeBaseUrl(defaultUrl)
+          return (
+            <div key={ep.type} className="flex flex-col gap-2 border border-border bg-muted/20 p-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="bg-accent px-2 py-0.5 text-[10.5px] font-semibold text-accent-foreground">
+                  {typeLabels[ep.type]}
+                </span>
+                <div className="w-[180px]">
+                  <Select
+                    value={ep.authHeader}
+                    onValueChange={(value) =>
+                      updateEndpoint(ep.type, { authHeader: value as EndpointFormRow["authHeader"] })
+                    }
+                  >
+                    <SelectTrigger id={`${idPrefix}-auth-${ep.type}`} className="h-7 w-full text-xs">
+                      <SelectValue placeholder={t("providers.selectAuthMethod")} />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectGroup>
+                        <SelectItem value="auto">{t("providers.authMethodAuto")}</SelectItem>
+                        <SelectItem value="authorization">Authorization: Bearer</SelectItem>
+                        <SelectItem value="x-api-key">x-api-key</SelectItem>
+                      </SelectGroup>
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <Input
+                  id={`${idPrefix}-url-${ep.type}`}
+                  value={ep.targetBaseUrl}
+                  placeholder={
+                    defaultUrl ||
+                    (ep.type === "openai" ? "https://api.example.com/v1" : "https://api.example.com")
                   }
-                >
-                  <SelectTrigger id={`${idPrefix}-auth-${ep.type}`} className="h-7 w-full text-xs">
-                    <SelectValue placeholder={t("providers.selectAuthMethod")} />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectGroup>
-                      <SelectItem value="auto">{t("providers.authMethodAuto")}</SelectItem>
-                      <SelectItem value="authorization">Authorization: Bearer</SelectItem>
-                      <SelectItem value="x-api-key">x-api-key</SelectItem>
-                    </SelectGroup>
-                  </SelectContent>
-                </Select>
+                  className="min-w-0 flex-1 font-mono text-xs"
+                  onChange={(event) => updateEndpoint(ep.type, { targetBaseUrl: event.target.value })}
+                />
+                {isModifiedFromDefault ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="shrink-0"
+                    onClick={() => updateEndpoint(ep.type, { targetBaseUrl: defaultUrl })}
+                  >
+                    <RotateCcw data-icon="inline-start" />
+                    {t("providers.resetDefaultUrl")}
+                  </Button>
+                ) : null}
               </div>
             </div>
-            <Input
-              id={`${idPrefix}-url-${ep.type}`}
-              value={ep.targetBaseUrl}
-              readOnly={presetLocked}
-              aria-readonly={presetLocked}
-              placeholder={ep.type === "openai" ? "https://api.example.com/v1" : "https://api.example.com"}
-              className={cn(
-                "font-mono text-xs",
-                presetLocked && "cursor-not-allowed bg-muted/50 text-muted-foreground",
-              )}
-              onChange={(event) => updateEndpoint(ep.type, { targetBaseUrl: event.target.value })}
-            />
-          </div>
-        ))}
+          )
+        })}
       </div>
 
       <FieldDescription>
-        {presetLocked ? t("providers.builtinLockedHint") : t("providers.protocolsEndpointsHint")}
+        {presetLocked && builtinPreset
+          ? builtinPreset.endpoints.every((ep) => !ep.baseUrl)
+            ? t("providers.builtinCustomUrlRequiredHint")
+            : t("providers.builtinEditableHint")
+          : t("providers.protocolsEndpointsHint")}
       </FieldDescription>
     </Field>
   )
@@ -769,6 +834,11 @@ function BuiltinChannelPicker({
                   {t("providers.builtinQuotaTag")}
                 </span>
               ) : null}
+              {preset.capabilities?.claudeCodeCompat ? (
+                <span className="border border-border bg-muted px-1.5 py-0.5 text-[10px] font-semibold text-muted-foreground">
+                  {t("providers.builtinClaudeCodeCompatTag")}
+                </span>
+              ) : null}
             </button>
           )
         })}
@@ -798,6 +868,12 @@ export function ProvidersPage({
   const [activeProvider, setActiveProvider] = useState<ProviderInfo | null>(null)
   const [formState, setFormState] = useState<ProviderFormState>(() => createFormState(undefined, PRESET_CHANNELS))
   const presetLocked = formState.channelKind === "builtin" && formState.builtinProvider !== null
+  const selectedBuiltinPreset = presetLocked
+    ? (builtinPresets.find((p) => p.id === formState.builtinProvider) ?? null)
+    : null
+  const showClaudeCodeCompat =
+    Boolean(selectedBuiltinPreset?.capabilities?.claudeCodeCompat) &&
+    formState.endpoints.some((ep) => ep.type === "anthropic")
   const [formError, setFormError] = useState("")
   const [submitPending, setSubmitPending] = useState(false)
   const [testingAll, setTestingAll] = useState(false)
@@ -1131,7 +1207,7 @@ export function ProvidersPage({
     setSubmitPending(true)
 
     try {
-      const payload = buildProviderPayload(formState, dialogMode)
+      const payload = buildProviderPayload(formState, dialogMode, builtinPresets)
 
       if (dialogMode === "create") {
         const created = await createProvider(payload)
@@ -1333,22 +1409,26 @@ export function ProvidersPage({
                       matchPreset(formState.type, formState.targetBaseUrl, builtinPresets) ??
                       builtinPresets[0]
                     if (matched) {
-                      const nextEps = endpointsFromPreset(matched)
-                      setFormState((current) => ({
-                        ...current,
-                        channelKind: "builtin",
-                        builtinProvider: matched.id,
-                        type: nextEps[0]!.type,
-                        targetBaseUrl: nextEps[0]!.targetBaseUrl,
-                        endpoints: nextEps,
-                        authHeader: "auto",
-                      }))
+                      setFormState((current) => {
+                        const nextEps = endpointsFromPreset(matched, current.endpoints)
+                        return {
+                          ...current,
+                          channelKind: "builtin",
+                          builtinProvider: matched.id,
+                          type: nextEps[0]!.type,
+                          targetBaseUrl: nextEps[0]!.targetBaseUrl,
+                          endpoints: nextEps,
+                          authHeader: "auto",
+                          claudeCodeCompat: matched.capabilities?.claudeCodeCompat ? current.claudeCodeCompat : false,
+                        }
+                      })
                     }
                   } else {
                     setFormState((current) => ({
                       ...current,
                       channelKind: "custom",
                       builtinProvider: null,
+                      claudeCodeCompat: false,
                     }))
                   }
                 }}
@@ -1369,16 +1449,19 @@ export function ProvidersPage({
                 presets={builtinPresets}
                 selectedId={formState.builtinProvider}
                 onPick={(preset) => {
-                  const nextEps = endpointsFromPreset(preset)
-                  setFormState((current) => ({
-                    ...current,
-                    channelKind: "builtin",
-                    builtinProvider: preset.id,
-                    type: nextEps[0]!.type,
-                    targetBaseUrl: nextEps[0]!.targetBaseUrl,
-                    endpoints: nextEps,
-                    authHeader: "auto",
-                  }))
+                  setFormState((current) => {
+                    const nextEps = endpointsFromPreset(preset, current.endpoints)
+                    return {
+                      ...current,
+                      channelKind: "builtin",
+                      builtinProvider: preset.id,
+                      type: nextEps[0]!.type,
+                      targetBaseUrl: nextEps[0]!.targetBaseUrl,
+                      endpoints: nextEps,
+                      authHeader: "auto",
+                      claudeCodeCompat: preset.capabilities?.claudeCodeCompat ? current.claudeCodeCompat : false,
+                    }
+                  })
                 }}
               />
             ) : null}
@@ -1531,7 +1614,7 @@ export function ProvidersPage({
               </Field>
             ) : null}
 
-            {formState.endpoints.some((ep) => ep.type === "anthropic") ? (
+            {showClaudeCodeCompat ? (
               <Field>
                 <FieldLabel>{t("providers.claudeCodeCompatLabel")}</FieldLabel>
                 <div className="flex items-start gap-2 rounded-[10px] border border-input bg-muted/30 px-3 py-2">
@@ -1835,24 +1918,28 @@ export function ProvidersPage({
                           ? builtinPresets.find((p) => p.id === formState.builtinProvider)
                           : null) ?? builtinPresets[0]
                       if (chosen) {
-                        const nextEps = endpointsFromPreset(chosen)
-                        setFormState((current) => ({
-                          ...current,
-                          channelKind: "builtin",
-                          builtinProvider: chosen.id,
-                          type: nextEps[0]!.type,
-                          targetBaseUrl: nextEps[0]!.targetBaseUrl,
-                          endpoints: nextEps,
-                          channelName: current.channelName.trim() ? current.channelName : chosen.suggestedName,
-                          authHeader: "auto",
-                          autoSyncModels: chosen.defaultAutoSyncModels ?? current.autoSyncModels,
-                        }))
+                        setFormState((current) => {
+                          const nextEps = endpointsFromPreset(chosen, current.endpoints)
+                          return {
+                            ...current,
+                            channelKind: "builtin",
+                            builtinProvider: chosen.id,
+                            type: nextEps[0]!.type,
+                            targetBaseUrl: nextEps[0]!.targetBaseUrl,
+                            endpoints: nextEps,
+                            channelName: current.channelName.trim() ? current.channelName : chosen.suggestedName,
+                            authHeader: "auto",
+                            autoSyncModels: chosen.defaultAutoSyncModels ?? current.autoSyncModels,
+                            claudeCodeCompat: chosen.capabilities?.claudeCodeCompat ? current.claudeCodeCompat : false,
+                          }
+                        })
                       }
                     } else {
                       setFormState((current) => ({
                         ...current,
                         channelKind: "custom",
                         builtinProvider: null,
+                        claudeCodeCompat: false,
                         targetBaseUrl: matchPreset(current.type, current.targetBaseUrl, builtinPresets) ? "" : current.targetBaseUrl,
                         endpoints: current.endpoints.map((ep) => ({
                           ...ep,
@@ -1878,7 +1965,7 @@ export function ProvidersPage({
                       const shouldReplaceName =
                         !current.channelName.trim() ||
                         (previousPreset && current.channelName.trim() === previousPreset.suggestedName)
-                      const nextEps = endpointsFromPreset(preset)
+                      const nextEps = endpointsFromPreset(preset, current.endpoints)
                       return {
                         ...current,
                         channelKind: "builtin",
@@ -1889,6 +1976,7 @@ export function ProvidersPage({
                         channelName: shouldReplaceName ? preset.suggestedName : current.channelName,
                         authHeader: "auto",
                         autoSyncModels: preset.defaultAutoSyncModels ?? false,
+                        claudeCodeCompat: preset.capabilities?.claudeCodeCompat ? current.claudeCodeCompat : false,
                       }
                     })
                   }
@@ -2013,6 +2101,30 @@ export function ProvidersPage({
                       { value: "disabled", label: t("providers.responsesModeDisabled") },
                     ]}
                   />
+                </Field>
+              ) : null}
+
+              {showClaudeCodeCompat ? (
+                <Field>
+                  <FieldLabel>{t("providers.claudeCodeCompatLabel")}</FieldLabel>
+                  <div className="flex items-start gap-2 rounded-[10px] border border-input bg-muted/30 px-3 py-2">
+                    <Checkbox
+                      id="create-claude-code-compat"
+                      checked={formState.claudeCodeCompat}
+                      onCheckedChange={(checked) =>
+                        setFormState((current) => ({ ...current, claudeCodeCompat: checked === true }))
+                      }
+                      className="mt-0.5"
+                    />
+                    <label htmlFor="create-claude-code-compat" className="cursor-pointer select-none">
+                      <span className="block text-[13px] font-medium text-foreground">
+                        {t("providers.claudeCodeCompatCheckboxLabel")}
+                      </span>
+                      <span className="mt-0.5 block text-[11.5px] leading-snug text-muted-foreground">
+                        {t("providers.claudeCodeCompatHint")}
+                      </span>
+                    </label>
+                  </div>
                 </Field>
               ) : null}
 
