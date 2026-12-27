@@ -261,6 +261,52 @@ export type ProviderAuthInfo = {
 
 export type OpenAiResponsesMode = "native" | "chat_compat" | "disabled"
 export type RoutingVisibility = "direct" | "explicit_only"
+export type ProviderChannelKind = "builtin" | "custom"
+
+export type BuiltinProviderDefinition = {
+  id: string
+  label: string
+  type: "anthropic" | "openai"
+  baseUrl: string
+  matchBaseUrls?: string[]
+  suggestedName: string
+  defaultAuthHeader: "x-api-key" | "authorization"
+  defaultAutoSyncModels?: boolean
+  iconText: string
+  iconBg: string
+  iconFg: string
+  capabilities: {
+    quota: boolean
+  }
+}
+
+export type ProviderQuotaWindow = {
+  id: string
+  period: "5h" | "daily" | "weekly" | "monthly" | "balance" | "other"
+  label: string
+  unit: "usd" | "tokens" | "requests" | "credits"
+  limit: number | null
+  used: number | null
+  remaining: number | null
+  remainingPercent: number | null
+  usedPercent: number | null
+  startedAt: string | null
+  resetsAt: string | null
+  status: "active" | "idle" | "exhausted" | "available"
+}
+
+export type ProviderQuotaSnapshot = {
+  channelName: string
+  builtinProvider: string
+  builtinProviderLabel: string
+  currency: "USD"
+  balance: number | null
+  totalUsed: number | null
+  windows: ProviderQuotaWindow[]
+  fetchedAt: number
+  cached: boolean
+  raw?: unknown
+}
 
 export type ProviderInfo = {
   channelName: string
@@ -275,6 +321,10 @@ export type ProviderInfo = {
   responsesMode?: OpenAiResponsesMode
   extraFields: Record<string, unknown> | null
   providerUuid: string
+  channelKind?: ProviderChannelKind
+  builtinProvider?: string | null
+  builtinProviderLabel?: string | null
+  supportsQuota?: boolean
   autoSyncModels?: boolean
   claudeCodeCompat?: boolean
   healthStatus?: "healthy" | "degraded" | "down" | "no-data"
@@ -286,6 +336,7 @@ export type ConsoleProvidersPayload = {
 
 export type ProviderMutationPayload = {
   channelName?: string
+  builtinProvider?: string | null
   type?: "anthropic" | "openai"
   targetBaseUrl?: string
   systemPrompt?: string | null

@@ -55,8 +55,10 @@ Commands:
   health               Check gateway reachability (no auth)
   status               Show instance overview, counts, and discovery URLs
 
+  providers builtins
   providers list | get <channel> [--include-auth]
-  providers add --data <json|@file> | (--name <ch> --base-url <url> [--type openai|anthropic] [--models a,b] [--auth-value <key>])
+  providers quota <channel> [--refresh]
+  providers add --data <json|@file> | (--name <ch> [--builtin <id> | --base-url <url>] [--type openai|anthropic] [--models a,b] [--auth-value <key>])
   providers update <channel> --data <json|@file> | [--priority N] [--models a,b] [--base-url <url>]
   providers enable <channel> | disable <channel> | rm <channel>
   providers test <channel> [--model <id>]
@@ -107,6 +109,7 @@ const BOOLEAN_FLAGS = new Set([
   'auto-sync-models',
   'claude-code-compat',
   'reveal-token',
+  'refresh',
 ]);
 
 export function parseArgv(argv: string[]): ParsedArgs {
@@ -392,14 +395,33 @@ export async function runCli(
 
     // ── providers ───────────────────────────────────────────────────────────
     if (cmd === 'providers') {
+      if (sub === 'builtins') {
+        const res = await client.callOperation<{ data: any[] }>('list_builtin_providers');
+        out(
+          res,
+          formatTable(
+            ['ID', 'LABEL', 'TYPE', 'QUOTA', 'BASE URL'],
+            res.data.map((b) => [
+              b.id,
+              b.label,
+              b.type,
+              b.capabilities?.quota ? 'yes' : 'no',
+              b.baseUrl,
+            ]),
+          ),
+        );
+        return 0;
+      }
+
       if (sub === 'list' || !sub) {
         const res = await client.callOperation<{ data: any[] }>('list_providers');
         out(
           res,
           formatTable(
-            ['CHANNEL', 'TYPE', 'ENABLED', 'PRIORITY', 'HEALTH', 'MODELS', 'BASE URL'],
+            ['CHANNEL', 'KIND', 'TYPE', 'ENABLED', 'PRIORITY', 'HEALTH', 'MODELS', 'BASE URL'],
             res.data.map((p) => [
               p.channelName,
+              p.builtinProvider ? `builtin:${p.builtinProvider}` : 'custom',
               p.type,
               p.enabled ? 'yes' : 'no',
               p.priority,
@@ -409,6 +431,39 @@ export async function runCli(
             ]),
           ),
         );
+        return 0;
+      }
+
+      if (sub === 'quota') {
+        const channelName = requireArg(arg1, 'channelName');
+        const refresh = getBoolFlag(flags, 'refresh') ? 'true' : 'false';
+        const res = await client.callOperation<{ data: any }>('get_provider_quota', {
+          params: { channelName },
+          query: { refresh },
+        });
+        const q = res.data;
+        const summary = formatKeyValue([
+          ['Channel', `${q.channelName} (${q.builtinProviderLabel})`],
+          ['Balance', q.balance != null ? formatUsd(q.balance) : '-'],
+          ['Total Used', q.totalUsed != null ? formatUsd(q.totalUsed) : '-'],
+          ['Fetched', formatTimestamp(q.fetchedAt)],
+          ['Cached', q.cached ? 'yes' : 'no'],
+        ]);
+        const windows: any[] = Array.isArray(q.windows) ? q.windows : [];
+        const windowTable = windows.length
+          ? '\n\n' + formatTable(
+              ['WINDOW', 'STATUS', 'REMAINING', 'USED', 'LIMIT', 'RESETS AT'],
+              windows.map((w) => [
+                w.label ?? w.period,
+                w.status,
+                w.remaining != null ? formatUsd(w.remaining) : '-',
+                w.used != null ? formatUsd(w.used) : '-',
+                w.limit != null ? formatUsd(w.limit) : '-',
+                w.resetsAt ?? '-',
+              ]),
+            )
+          : '';
+        out(res, summary + windowTable);
         return 0;
       }
 
@@ -430,20 +485,24 @@ export async function runCli(
           body = parseJsonInput(dataRaw) as Record<string, unknown>;
         } else {
           const channelName = requireArg(getStringFlag(flags, 'name'), '--name');
-          const targetBaseUrl = requireArg(getStringFlag(flags, 'base-url'), '--base-url');
-          const type = getStringFlag(flags, 'type') || 'openai';
+          const builtinProvider = getStringFlag(flags, 'builtin');
+          const rawBaseUrl = getStringFlag(flags, 'base-url');
+          const targetBaseUrl = builtinProvider ? rawBaseUrl : requireArg(rawBaseUrl, '--base-url');
+          const rawType = getStringFlag(flags, 'type');
+          const type = rawType || (builtinProvider ? undefined : 'openai');
           const models = parseCsvList(getStringFlag(flags, 'models')) ?? [];
           const priorityRaw = getStringFlag(flags, 'priority');
           const authValue = getStringFlag(flags, 'auth-value');
-          const authHeader = getStringFlag(flags, 'auth-header') || (type === 'anthropic' ? 'x-api-key' : 'authorization');
+          const authHeader = getStringFlag(flags, 'auth-header') || (type === 'anthropic' ? 'x-api-key' : type ? 'authorization' : undefined);
           const responsesMode = getStringFlag(flags, 'responses-mode');
           body = {
             channelName,
-            type,
-            targetBaseUrl,
+            ...(builtinProvider ? { builtinProvider } : {}),
+            ...(type ? { type } : {}),
+            ...(targetBaseUrl ? { targetBaseUrl } : {}),
             models,
             ...(priorityRaw !== undefined ? { priority: Number(priorityRaw) } : {}),
-            ...(authValue ? { auth: { header: authHeader, value: authValue } } : {}),
+            ...(authValue ? { auth: { ...(authHeader ? { header: authHeader } : {}), value: authValue } } : {}),
             ...(responsesMode ? { responsesMode } : {}),
           };
         }

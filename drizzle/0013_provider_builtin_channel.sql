@@ -1,0 +1,1 @@
+ALTER TABLE "console_providers" ADD COLUMN "builtin_provider" text;

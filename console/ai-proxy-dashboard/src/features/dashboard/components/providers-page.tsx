@@ -62,7 +62,9 @@ import { Textarea } from "@/components/ui/textarea"
 import {
   createProvider,
   deleteProvider,
+  fetchBuiltinProviders,
   fetchProvider,
+  fetchProviderQuota,
   fetchProviders,
   fetchUpstreamModels,
   fetchUpstreamModelsPreview,
@@ -70,8 +72,15 @@ import {
   toggleProvider,
   updateProvider,
 } from "@/features/dashboard/api"
+import {
+  ProviderInlineQuotaStrip,
+  ProviderQuotaPanel,
+  type ProviderQuotaState,
+} from "@/features/dashboard/components/provider-quota-panel"
 import type {
+  BuiltinProviderDefinition,
   OpenAiResponsesMode,
+  ProviderChannelKind,
   ProviderInfo,
   ProviderModelInfo,
   ProviderMutationPayload,
@@ -86,31 +95,52 @@ const typeLabels: Record<string, string> = {
   openai: "OpenAI",
 }
 
-// ── Preset channels: one-click fill for `type`, `targetBaseUrl`, and a suggested
-// `channelName`. Mirrors the "预置渠道" chip row in LRS Clear 风格五. The first
-// matching preset (by type + baseURL) is shown as selected; falls back to
-// "custom" otherwise.
+// ── Built-in channels (kept in sync with `src/builtin-providers.ts` and guarded
+// by `test/preset-channels.test.ts`). Also fetched live from
+// `/__console/api/builtin-providers` on mount.
 export type PresetChannel = {
   id: string
   label: string
   type: ProviderFormState["type"]
   baseUrl: string
+  matchBaseUrls?: string[]
   suggestedName: string
+  defaultAuthHeader?: "x-api-key" | "authorization"
+  defaultAutoSyncModels?: boolean
   iconText: string
   iconBg: string
   iconFg: string
+  capabilities?: {
+    quota: boolean
+  }
 }
 
 export const PRESET_CHANNELS: PresetChannel[] = [
   {
+    id: "vercel",
+    label: "Vercel AI Gateway",
+    type: "openai",
+    baseUrl: "https://ai-gateway.vercel.sh/v1",
+    suggestedName: "vercel",
+    defaultAuthHeader: "authorization",
+    defaultAutoSyncModels: true,
+    iconText: "▲",
+    iconBg: "#f1f5f9",
+    iconFg: "#0f172a",
+    capabilities: { quota: true },
+  },
+  {
     id: "openai",
     label: "OpenAI",
     type: "openai",
-    baseUrl: "https://api.openai.com",
+    baseUrl: "https://api.openai.com/v1",
+    matchBaseUrls: ["https://api.openai.com/v1", "https://api.openai.com"],
     suggestedName: "openai",
+    defaultAuthHeader: "authorization",
     iconText: "AI",
     iconBg: "#e6f5f2",
     iconFg: "#10a37f",
+    capabilities: { quota: false },
   },
   {
     id: "anthropic",
@@ -118,9 +148,11 @@ export const PRESET_CHANNELS: PresetChannel[] = [
     type: "anthropic",
     baseUrl: "https://api.anthropic.com",
     suggestedName: "anthropic",
+    defaultAuthHeader: "x-api-key",
     iconText: "An",
     iconBg: "#f6ece4",
     iconFg: "#d97757",
+    capabilities: { quota: false },
   },
   {
     id: "volcengine-ark-openai",
@@ -128,9 +160,11 @@ export const PRESET_CHANNELS: PresetChannel[] = [
     type: "openai",
     baseUrl: "https://ark.cn-beijing.volces.com/api/coding/v3",
     suggestedName: "ark-coding",
+    defaultAuthHeader: "authorization",
     iconText: "舟",
     iconBg: "#fbe9e1",
     iconFg: "#c8552c",
+    capabilities: { quota: false },
   },
   {
     id: "volcengine-ark-anthropic",
@@ -138,19 +172,24 @@ export const PRESET_CHANNELS: PresetChannel[] = [
     type: "anthropic",
     baseUrl: "https://ark.cn-beijing.volces.com/api/coding",
     suggestedName: "ark-coding-anthropic",
+    defaultAuthHeader: "x-api-key",
     iconText: "舟",
     iconBg: "#f6ece4",
     iconFg: "#d97757",
+    capabilities: { quota: false },
   },
   {
     id: "deepseek-openai",
     label: "DeepSeek (OpenAI)",
     type: "openai",
-    baseUrl: "https://api.deepseek.com",
+    baseUrl: "https://api.deepseek.com/v1",
+    matchBaseUrls: ["https://api.deepseek.com/v1", "https://api.deepseek.com"],
     suggestedName: "deepseek",
+    defaultAuthHeader: "authorization",
     iconText: "DS",
     iconBg: "#e7edfb",
     iconFg: "#3358cc",
+    capabilities: { quota: false },
   },
   {
     id: "deepseek-anthropic",
@@ -158,9 +197,11 @@ export const PRESET_CHANNELS: PresetChannel[] = [
     type: "anthropic",
     baseUrl: "https://api.deepseek.com/anthropic",
     suggestedName: "deepseek-anthropic",
+    defaultAuthHeader: "x-api-key",
     iconText: "DS",
     iconBg: "#f6ece4",
     iconFg: "#d97757",
+    capabilities: { quota: false },
   },
   {
     id: "commandcode",
@@ -168,9 +209,11 @@ export const PRESET_CHANNELS: PresetChannel[] = [
     type: "openai",
     baseUrl: "https://api.commandcode.ai/provider/v1",
     suggestedName: "commandcode",
+    defaultAuthHeader: "authorization",
     iconText: "CC",
     iconBg: "#e0f2fe",
     iconFg: "#0284c7",
+    capabilities: { quota: false },
   },
 ]
 
@@ -178,14 +221,37 @@ function normalizeBaseUrl(value: string): string {
   return value.trim().replace(/\/+$/, "").toLowerCase()
 }
 
-export function matchPreset(type: string, baseUrl: string): PresetChannel | null {
+export function matchPreset(
+  type: string,
+  baseUrl: string,
+  presets: readonly PresetChannel[] = PRESET_CHANNELS,
+): PresetChannel | null {
   const target = normalizeBaseUrl(baseUrl)
   if (!target) return null
   return (
-    PRESET_CHANNELS.find(
-      (preset) => preset.type === type && normalizeBaseUrl(preset.baseUrl) === target,
-    ) ?? null
+    presets.find((preset) => {
+      if (preset.type !== type) return false
+      const candidates = preset.matchBaseUrls ?? [preset.baseUrl]
+      return candidates.some((candidate) => normalizeBaseUrl(candidate) === target)
+    }) ?? null
   )
+}
+
+function toPresetChannel(def: BuiltinProviderDefinition): PresetChannel {
+  return {
+    id: def.id,
+    label: def.label,
+    type: def.type,
+    baseUrl: def.baseUrl,
+    matchBaseUrls: def.matchBaseUrls,
+    suggestedName: def.suggestedName,
+    defaultAuthHeader: def.defaultAuthHeader,
+    defaultAutoSyncModels: def.defaultAutoSyncModels,
+    iconText: def.iconText,
+    iconBg: def.iconBg,
+    iconFg: def.iconFg,
+    capabilities: def.capabilities,
+  }
 }
 
 type DialogMode = "create" | "edit"
@@ -197,6 +263,8 @@ type ModelRowState = {
 
 type ProviderFormState = {
   channelName: string
+  channelKind: ProviderChannelKind
+  builtinProvider: string | null
   type: "anthropic" | "openai"
   targetBaseUrl: string
   priority: string
@@ -239,23 +307,55 @@ function stripResponsesModeFromExtraFields(extraFields: Record<string, unknown> 
   return Object.keys(rest).length > 0 ? rest : null
 }
 
-function createFormState(provider?: ProviderInfo): ProviderFormState {
-  const type = provider?.type ?? "anthropic"
-  const extraFields = stripResponsesModeFromExtraFields(provider?.extraFields)
+function createFormState(provider?: ProviderInfo, presets: readonly PresetChannel[] = PRESET_CHANNELS): ProviderFormState {
+  if (!provider) {
+    const defaultBuiltin = presets[0] ?? null
+    return {
+      channelName: "",
+      channelKind: defaultBuiltin ? "builtin" : "custom",
+      builtinProvider: defaultBuiltin?.id ?? null,
+      type: defaultBuiltin?.type ?? "openai",
+      targetBaseUrl: defaultBuiltin?.baseUrl ?? "",
+      priority: "0",
+      routingVisibility: "direct",
+      systemPrompt: "",
+      authHeader: "auto",
+      responsesMode: "native",
+      apiKey: "",
+      apiKeyDirty: false,
+      clearAuth: false,
+      extraFieldsJson: "",
+      autoSyncModels: defaultBuiltin?.defaultAutoSyncModels ?? false,
+      claudeCodeCompat: false,
+      models: [createModelRow()],
+    }
+  }
+
+  const matched =
+    (provider.builtinProvider ? presets.find((p) => p.id === provider.builtinProvider) : null) ??
+    (provider.channelKind === "builtin" || provider.builtinProvider == null
+      ? matchPreset(provider.type, provider.targetBaseUrl, presets)
+      : null)
+  const channelKind: ProviderChannelKind =
+    provider.channelKind ?? (matched ? "builtin" : "custom")
+  const type = provider.type ?? "anthropic"
+  const extraFields = stripResponsesModeFromExtraFields(provider.extraFields)
 
   return {
-    channelName: provider?.channelName ?? "",
+    channelName: provider.channelName ?? "",
+    channelKind,
+    builtinProvider: channelKind === "builtin" ? (provider.builtinProvider ?? matched?.id ?? null) : null,
     type,
-    targetBaseUrl: provider?.targetBaseUrl ?? "",
-    priority: String(provider?.priority ?? 0),
-    routingVisibility: provider?.routingVisibility ?? "direct",
-    systemPrompt: provider?.systemPrompt ?? "",
+    targetBaseUrl: provider.targetBaseUrl ?? "",
+    priority: String(provider.priority ?? 0),
+    routingVisibility: provider.routingVisibility ?? "direct",
+    systemPrompt: provider.systemPrompt ?? "",
     authHeader: (() => {
-      if (!provider?.auth?.header) return "auto"
+      if (!provider.auth?.header) return "auto"
       return provider.auth.header === getDefaultAuthHeaderForType(type) ? "auto" : provider.auth.header
     })(),
-    responsesMode: provider?.responsesMode ?? "native",
-    apiKey: provider?.auth?.value ?? "",
+    responsesMode: provider.responsesMode ?? "native",
+    apiKey: provider.auth?.value ?? "",
     apiKeyDirty: false,
     clearAuth: false,
     extraFieldsJson: (() => {
@@ -264,9 +364,9 @@ function createFormState(provider?: ProviderInfo): ProviderFormState {
         ? JSON.stringify(extraFields, null, 2)
         : ""
     })(),
-    autoSyncModels: provider?.autoSyncModels ?? false,
-    claudeCodeCompat: provider?.claudeCodeCompat ?? false,
-    models: provider?.models.length
+    autoSyncModels: provider.autoSyncModels ?? false,
+    claudeCodeCompat: provider.claudeCodeCompat ?? false,
+    models: provider.models.length
       ? provider.models.map((model) => createModelRow(model))
       : [createModelRow()],
   }
@@ -312,6 +412,7 @@ function buildProviderPayload(
 
   const payload: ProviderMutationPayload = {
     channelName: state.channelName.trim(),
+    builtinProvider: state.channelKind === "builtin" ? state.builtinProvider : null,
     type: state.type,
     targetBaseUrl,
     systemPrompt: state.systemPrompt.trim() || null,
@@ -344,22 +445,31 @@ function SegmentedToggle({
   value,
   onChange,
   options,
+  disabled = false,
 }: {
   value: string
   onChange: (value: string) => void
   options: { value: string; label: string }[]
+  disabled?: boolean
 }) {
   return (
-    <div className="flex overflow-hidden rounded-[10px] border border-input text-xs">
+    <div
+      className={cn(
+        "flex overflow-hidden border border-input text-xs",
+        disabled && "opacity-60",
+      )}
+    >
       {options.map((opt, i) => {
         const active = opt.value === value
         return (
           <button
             key={opt.value}
             type="button"
+            disabled={disabled}
             onClick={() => onChange(opt.value)}
             className={cn(
               "flex h-10 flex-1 items-center justify-center px-2 text-center leading-tight transition-colors",
+              disabled && "cursor-not-allowed",
               i > 0 && !active && "border-l border-input",
               active
                 ? "bg-primary font-semibold text-primary-foreground"
@@ -374,42 +484,39 @@ function SegmentedToggle({
   )
 }
 
-function PresetChannelPicker({
-  type,
-  baseUrl,
+function BuiltinChannelPicker({
+  presets,
+  selectedId,
   onPick,
-  onCustom,
 }: {
-  type: ProviderFormState["type"]
-  baseUrl: string
+  presets: readonly PresetChannel[]
+  selectedId: string | null
   onPick: (preset: PresetChannel) => void
-  onCustom: () => void
 }) {
   const { t } = useTranslation()
-  const matched = matchPreset(type, baseUrl)
   return (
     <div>
-      <div className="mb-2 flex items-baseline gap-2">
+      <div className="mb-2 flex flex-wrap items-baseline gap-2">
         <span className="text-[12px] font-semibold text-foreground/70">{t("providers.presetsLabel")}</span>
         <span className="text-[11.5px] text-muted-foreground">{t("providers.presetsHint")}</span>
       </div>
       <div className="flex flex-wrap gap-2">
-        {PRESET_CHANNELS.map((preset) => {
-          const active = matched?.id === preset.id
+        {presets.map((preset) => {
+          const active = selectedId === preset.id
           return (
             <button
               key={preset.id}
               type="button"
               onClick={() => onPick(preset)}
               className={cn(
-                "flex items-center gap-2 rounded-[10px] border bg-card px-2.5 py-2 text-left transition-colors",
+                "flex items-center gap-2 border bg-card px-2.5 py-2 text-left transition-colors",
                 active
                   ? "border-[1.5px] border-primary bg-accent/40"
                   : "border-border hover:border-foreground/30 hover:bg-accent/20",
               )}
             >
               <span
-                className="flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-md text-[10px] font-extrabold"
+                className="flex h-[22px] w-[22px] shrink-0 items-center justify-center text-[10px] font-extrabold"
                 style={{ background: preset.iconBg, color: preset.iconFg }}
               >
                 {preset.iconText}
@@ -417,29 +524,14 @@ function PresetChannelPicker({
               <span className={cn("text-[12.5px] font-semibold", active ? "text-foreground" : "text-muted-foreground")}>
                 {preset.label}
               </span>
+              {preset.capabilities?.quota ? (
+                <span className="border border-primary/30 bg-accent px-1.5 py-0.5 text-[10px] font-semibold text-accent-foreground">
+                  {t("providers.builtinQuotaTag")}
+                </span>
+              ) : null}
             </button>
           )
         })}
-        <button
-          type="button"
-          onClick={onCustom}
-          className={cn(
-            "flex items-center gap-2 rounded-[10px] border bg-card px-2.5 py-2 text-left transition-colors",
-            !matched
-              ? "border-[1.5px] border-primary bg-accent/40"
-              : "border-border hover:border-foreground/30 hover:bg-accent/20",
-          )}
-        >
-          <span
-            className="flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-md text-[14px]"
-            style={{ background: "#f0f7f7", color: "#8aa0a1" }}
-          >
-            +
-          </span>
-          <span className={cn("text-[12.5px] font-semibold", !matched ? "text-foreground" : "text-muted-foreground")}>
-            {t("providers.presetCustom")}
-          </span>
-        </button>
       </div>
     </div>
   )
@@ -451,9 +543,12 @@ export function ProvidersPage({
   onUnauthorized: () => void
 }) {
   const [providers, setProviders] = useState<ProviderInfo[] | null>(null)
+  const [builtinPresets, setBuiltinPresets] = useState<PresetChannel[]>(PRESET_CHANNELS)
+  const [quotaMap, setQuotaMap] = useState<Map<string, ProviderQuotaState>>(new Map())
   const [error, setError] = useState("")
   const { t } = useTranslation()
   const [searchQuery, setSearchQuery] = useState("")
+  const [kindFilter, setKindFilter] = useState("all")
   const [typeFilter, setTypeFilter] = useState("all")
   const [statusFilter, setStatusFilter] = useState("all")
   const [dialogOpen, setDialogOpen] = useState(false)
@@ -461,10 +556,8 @@ export function ProvidersPage({
   const [createOpen, setCreateOpen] = useState(false)
   const [createEnabled, setCreateEnabled] = useState(true)
   const [activeProvider, setActiveProvider] = useState<ProviderInfo | null>(null)
-  const [formState, setFormState] = useState<ProviderFormState>(() => createFormState())
-  // When the current type + baseURL matches a preset, lock the baseURL field so the
-  // backend can reliably distinguish channel type by its fixed endpoint.
-  const presetLocked = matchPreset(formState.type, formState.targetBaseUrl) !== null
+  const [formState, setFormState] = useState<ProviderFormState>(() => createFormState(undefined, PRESET_CHANNELS))
+  const presetLocked = formState.channelKind === "builtin" && formState.builtinProvider !== null
   const [formError, setFormError] = useState("")
   const [submitPending, setSubmitPending] = useState(false)
   const [testingAll, setTestingAll] = useState(false)
@@ -491,11 +584,51 @@ export function ProvidersPage({
   const [configJson, setConfigJson] = useState("")
   const [configError, setConfigError] = useState("")
 
+  const fetchQuotaForProvider = useCallback(
+    async (channelName: string, options?: { refresh?: boolean }) => {
+      setQuotaMap((prev) => {
+        const next = new Map(prev)
+        const existing = next.get(channelName)
+        next.set(channelName, { loading: true, data: existing?.data })
+        return next
+      })
+      try {
+        const data = await fetchProviderQuota(channelName, options)
+        setQuotaMap((prev) => {
+          const next = new Map(prev)
+          next.set(channelName, { loading: false, data })
+          return next
+        })
+      } catch (err) {
+        if (err instanceof Error && err.message === "unauthorized") {
+          onUnauthorized()
+          return
+        }
+        setQuotaMap((prev) => {
+          const next = new Map(prev)
+          const existing = next.get(channelName)
+          next.set(channelName, {
+            loading: false,
+            data: existing?.data,
+            error: err instanceof Error ? err.message : String(err),
+          })
+          return next
+        })
+      }
+    },
+    [onUnauthorized],
+  )
+
   const loadProviders = useCallback(async () => {
     try {
       const data = await fetchProviders()
       setProviders(data.providers)
       setError("")
+      for (const p of data.providers) {
+        if (p.supportsQuota && p.auth?.configured) {
+          void fetchQuotaForProvider(p.channelName)
+        }
+      }
     } catch (err) {
       if (err instanceof Error && err.message === "unauthorized") {
         onUnauthorized()
@@ -504,7 +637,7 @@ export function ProvidersPage({
 
       setError(err instanceof Error ? err.message : String(err))
     }
-  }, [onUnauthorized])
+  }, [onUnauthorized, fetchQuotaForProvider])
 
   const testSingleProvider = useCallback(async (channelName: string, model?: string) => {
     setTestingChannels((prev) => new Set(prev).add(channelName))
@@ -570,6 +703,15 @@ export function ProvidersPage({
 
   useEffect(() => {
     void loadProviders()
+    void fetchBuiltinProviders()
+      .then((res) => {
+        if (Array.isArray(res.builtinProviders) && res.builtinProviders.length > 0) {
+          setBuiltinPresets(res.builtinProviders.map(toPresetChannel))
+        }
+      })
+      .catch(() => {
+        // Fallback to bundled PRESET_CHANNELS
+      })
   }, [loadProviders])
 
   const providerStats = useMemo(() => {
@@ -589,27 +731,30 @@ export function ProvidersPage({
     const query = searchQuery.trim().toLowerCase()
 
     return list.filter((provider) => {
+      const kind: ProviderChannelKind = provider.channelKind ?? (matchPreset(provider.type, provider.targetBaseUrl, builtinPresets) ? "builtin" : "custom")
       const matchesSearch = !query || [
         provider.channelName,
         provider.targetBaseUrl,
         provider.type,
+        provider.builtinProviderLabel ?? "",
         provider.routingVisibility,
         provider.models.map((model) => model.model).join(" "),
       ].some((value) => value.toLowerCase().includes(query))
+      const matchesKind = kindFilter === "all" || kind === kindFilter
       const matchesType = typeFilter === "all" || provider.type === typeFilter
       const matchesStatus =
         statusFilter === "all" ||
         (statusFilter === "enabled" && provider.enabled) ||
         (statusFilter === "disabled" && !provider.enabled)
 
-      return matchesSearch && matchesType && matchesStatus
+      return matchesSearch && matchesKind && matchesType && matchesStatus
     })
-  }, [providers, searchQuery, statusFilter, typeFilter])
+  }, [providers, searchQuery, kindFilter, statusFilter, typeFilter, builtinPresets])
 
   function openCreateDialog() {
     setDialogMode("create")
     setActiveProvider(null)
-    setFormState(createFormState())
+    setFormState(createFormState(undefined, builtinPresets))
     setFormError("")
     setShowApiKey(false)
     setCreateEnabled(true)
@@ -620,14 +765,17 @@ export function ProvidersPage({
   async function openEditDialog(provider: ProviderInfo) {
     setDialogMode("edit")
     setActiveProvider(provider)
-    setFormState(createFormState(provider))
+    setFormState(createFormState(provider, builtinPresets))
     setFormError("")
     setShowApiKey(false)
 
     try {
       const detail = await fetchProvider(provider.channelName)
       setActiveProvider(detail)
-      setFormState(createFormState(detail))
+      setFormState(createFormState(detail, builtinPresets))
+      if (detail.supportsQuota && detail.auth?.configured) {
+        void fetchQuotaForProvider(detail.channelName)
+      }
     } catch (err) {
       if (err instanceof Error && err.message === "unauthorized") {
         onUnauthorized()
@@ -741,8 +889,15 @@ export function ProvidersPage({
         if (!createEnabled) {
           await toggleProvider(created.channelName, false)
         }
+        if (created.supportsQuota && created.auth?.configured) {
+          void fetchQuotaForProvider(created.channelName, { refresh: true })
+        }
       } else if (activeProvider) {
-        await updateProvider(activeProvider.channelName, payload)
+        const updated = await updateProvider(activeProvider.channelName, payload)
+        setActiveProvider(updated)
+        if (updated.supportsQuota && updated.auth?.configured) {
+          void fetchQuotaForProvider(updated.channelName, { refresh: true })
+        }
       }
 
       await loadProviders()
@@ -803,6 +958,7 @@ export function ProvidersPage({
       exportedAt: Date.now(),
       providers: providers.map((p) => ({
         channelName: p.channelName,
+        builtinProvider: p.builtinProvider ?? null,
         type: p.type,
         targetBaseUrl: p.targetBaseUrl,
         systemPrompt: p.systemPrompt,
@@ -844,6 +1000,20 @@ export function ProvidersPage({
           </span>
           <span className="font-mono text-[11px] text-muted-foreground">{activeProvider?.channelName}</span>
           {activeProvider ? (
+            <span
+              className={cn(
+                "px-1.5 py-0.5 text-[10px] font-semibold",
+                activeProvider.channelKind === "builtin"
+                  ? "border border-primary/30 bg-accent text-accent-foreground"
+                  : "border border-border bg-muted text-muted-foreground",
+              )}
+            >
+              {activeProvider.channelKind === "builtin"
+                ? `${t("providers.builtinBadge")}${activeProvider.builtinProviderLabel ? ` · ${activeProvider.builtinProviderLabel}` : ""}`
+                : t("providers.customBadge")}
+            </span>
+          ) : null}
+          {activeProvider ? (
             <>
               {/* 启用状态是最常用的开关，放在标题栏最显眼的位置，改动即时生效。 */}
               <button
@@ -881,6 +1051,15 @@ export function ProvidersPage({
             </>
           ) : null}
         </div>
+        {activeProvider?.supportsQuota ? (
+          <ProviderQuotaPanel
+            channelName={activeProvider.channelName}
+            builtinProviderLabel={activeProvider.builtinProviderLabel ?? null}
+            hasAuth={Boolean(activeProvider.auth?.configured)}
+            state={quotaMap.get(activeProvider.channelName)}
+            onRefresh={() => void fetchQuotaForProvider(activeProvider.channelName, { refresh: true })}
+          />
+        ) : null}
         <div className="flex flex-col gap-5 px-6 py-5">
           {formError ? (
             <Alert variant="destructive">
@@ -889,6 +1068,66 @@ export function ProvidersPage({
             </Alert>
           ) : null}
           <FieldGroup>
+            <Field>
+              <FieldLabel>{t("providers.channelKindLabel")}</FieldLabel>
+              <SegmentedToggle
+                value={formState.channelKind}
+                onChange={(value) => {
+                  const nextKind = value as ProviderChannelKind
+                  if (nextKind === "builtin") {
+                    const matched =
+                      (formState.builtinProvider
+                        ? builtinPresets.find((p) => p.id === formState.builtinProvider)
+                        : null) ??
+                      matchPreset(formState.type, formState.targetBaseUrl, builtinPresets) ??
+                      builtinPresets[0]
+                    if (matched) {
+                      setFormState((current) => ({
+                        ...current,
+                        channelKind: "builtin",
+                        builtinProvider: matched.id,
+                        type: matched.type,
+                        targetBaseUrl: matched.baseUrl,
+                        authHeader: "auto",
+                      }))
+                    }
+                  } else {
+                    setFormState((current) => ({
+                      ...current,
+                      channelKind: "custom",
+                      builtinProvider: null,
+                    }))
+                  }
+                }}
+                options={[
+                  { value: "builtin", label: t("providers.channelKindBuiltin") },
+                  { value: "custom", label: t("providers.channelKindCustom") },
+                ]}
+              />
+              <FieldDescription>
+                {formState.channelKind === "builtin"
+                  ? t("providers.builtinSelectHint")
+                  : t("providers.targetUrlOpenaiHint")}
+              </FieldDescription>
+            </Field>
+
+            {formState.channelKind === "builtin" ? (
+              <BuiltinChannelPicker
+                presets={builtinPresets}
+                selectedId={formState.builtinProvider}
+                onPick={(preset) =>
+                  setFormState((current) => ({
+                    ...current,
+                    channelKind: "builtin",
+                    builtinProvider: preset.id,
+                    type: preset.type,
+                    targetBaseUrl: preset.baseUrl,
+                    authHeader: "auto",
+                  }))
+                }
+              />
+            ) : null}
+
             <Field>
               <FieldLabel htmlFor="pane-channel-name">{t("providers.channelNameLabel")}</FieldLabel>
               <Input
@@ -904,6 +1143,7 @@ export function ProvidersPage({
                 <FieldLabel>{t("providers.typeLabel")}</FieldLabel>
                 <SegmentedToggle
                   value={formState.type}
+                  disabled={presetLocked}
                   onChange={(value) => setFormState((current) => ({ ...current, type: value as ProviderFormState["type"] }))}
                   options={[
                     { value: "anthropic", label: "Anthropic" },
@@ -934,7 +1174,7 @@ export function ProvidersPage({
               />
               <FieldDescription>
                 {presetLocked
-                  ? t("providers.targetUrlPresetHint")
+                  ? t("providers.builtinLockedHint")
                   : formState.type === "openai"
                     ? t("providers.targetUrlOpenaiHint")
                     : t("providers.targetUrlAnthropicHint")}
@@ -1203,6 +1443,14 @@ export function ProvidersPage({
                     className="h-8 bg-card pl-8 text-xs"
                   />
                 </div>
+                <Select value={kindFilter} onValueChange={setKindFilter}>
+                  <SelectTrigger className="h-8 w-[6rem] bg-card text-xs"><SelectValue /></SelectTrigger>
+                  <SelectContent><SelectGroup>
+                    <SelectItem value="all">{t("providers.filterKindAll")}</SelectItem>
+                    <SelectItem value="builtin">{t("providers.filterKindBuiltin")}</SelectItem>
+                    <SelectItem value="custom">{t("providers.filterKindCustom")}</SelectItem>
+                  </SelectGroup></SelectContent>
+                </Select>
                 <Select value={typeFilter} onValueChange={setTypeFilter}>
                   <SelectTrigger className="h-8 w-[5.5rem] bg-card text-xs"><SelectValue /></SelectTrigger>
                   <SelectContent><SelectGroup>
@@ -1230,6 +1478,10 @@ export function ProvidersPage({
                     const selected =
                       dialogOpen && dialogMode === "edit" && activeProvider?.channelName === provider.channelName
                     const testResult = testResults.get(provider.channelName)
+                    const kind: ProviderChannelKind =
+                      provider.channelKind ??
+                      (matchPreset(provider.type, provider.targetBaseUrl, builtinPresets) ? "builtin" : "custom")
+                    const quotaState = quotaMap.get(provider.channelName)
                     return (
                       <button
                         type="button"
@@ -1247,7 +1499,19 @@ export function ProvidersPage({
                             style={{ background: provider.enabled ? "var(--lrs-success)" : "var(--lrs-faint)" }}
                           />
                           <span className="text-[14px] font-bold">{provider.channelName}</span>
-                          <span className="rounded-md bg-accent px-2 py-0.5 text-[10.5px] font-semibold text-accent-foreground">
+                          <span
+                            className={cn(
+                              "px-1.5 py-0.5 text-[10px] font-semibold",
+                              kind === "builtin"
+                                ? "border border-primary/30 bg-accent text-accent-foreground"
+                                : "border border-border bg-muted text-muted-foreground",
+                            )}
+                          >
+                            {kind === "builtin"
+                              ? `${t("providers.builtinBadge")}${provider.builtinProviderLabel ? ` · ${provider.builtinProviderLabel}` : ""}`
+                              : t("providers.customBadge")}
+                          </span>
+                          <span className="bg-accent px-2 py-0.5 text-[10.5px] font-semibold text-accent-foreground">
                             {typeLabels[provider.type] ?? provider.type}
                           </span>
                           {provider.routingVisibility === "explicit_only" ? (
@@ -1265,6 +1529,9 @@ export function ProvidersPage({
                           <span className="ml-auto font-mono text-[11px] text-muted-foreground">priority {provider.priority}</span>
                         </div>
                         <div className="mt-1.5 font-mono text-[11px] text-muted-foreground">{provider.targetBaseUrl}</div>
+                        {provider.supportsQuota ? (
+                          <ProviderInlineQuotaStrip state={quotaState} />
+                        ) : null}
                         {provider.models.length ? (
                           <div className="mt-2 flex flex-wrap gap-1.5">
                             {provider.models.slice(0, 4).map((m) => (
@@ -1316,26 +1583,69 @@ export function ProvidersPage({
                 </Alert>
               ) : null}
 
-              <PresetChannelPicker
-                type={formState.type}
-                baseUrl={formState.targetBaseUrl}
-                onPick={(preset) =>
-                  setFormState((current) => ({
-                    ...current,
-                    type: preset.type,
-                    targetBaseUrl: preset.baseUrl,
-                    channelName: current.channelName.trim() ? current.channelName : preset.suggestedName,
-                    authHeader: "auto",
-                  }))
-                }
-                onCustom={() =>
-                  setFormState((current) => ({
-                    ...current,
-                    targetBaseUrl: "",
-                    channelName: matchPreset(current.type, current.targetBaseUrl) ? "" : current.channelName,
-                  }))
-                }
-              />
+              <Field>
+                <FieldLabel>{t("providers.channelKindLabel")}</FieldLabel>
+                <SegmentedToggle
+                  value={formState.channelKind}
+                  onChange={(value) => {
+                    const nextKind = value as ProviderChannelKind
+                    if (nextKind === "builtin") {
+                      const chosen =
+                        (formState.builtinProvider
+                          ? builtinPresets.find((p) => p.id === formState.builtinProvider)
+                          : null) ?? builtinPresets[0]
+                      if (chosen) {
+                        setFormState((current) => ({
+                          ...current,
+                          channelKind: "builtin",
+                          builtinProvider: chosen.id,
+                          type: chosen.type,
+                          targetBaseUrl: chosen.baseUrl,
+                          channelName: current.channelName.trim() ? current.channelName : chosen.suggestedName,
+                          authHeader: "auto",
+                          autoSyncModels: chosen.defaultAutoSyncModels ?? current.autoSyncModels,
+                        }))
+                      }
+                    } else {
+                      setFormState((current) => ({
+                        ...current,
+                        channelKind: "custom",
+                        builtinProvider: null,
+                        targetBaseUrl: matchPreset(current.type, current.targetBaseUrl, builtinPresets) ? "" : current.targetBaseUrl,
+                      }))
+                    }
+                  }}
+                  options={[
+                    { value: "builtin", label: t("providers.channelKindBuiltin") },
+                    { value: "custom", label: t("providers.channelKindCustom") },
+                  ]}
+                />
+              </Field>
+
+              {formState.channelKind === "builtin" ? (
+                <BuiltinChannelPicker
+                  presets={builtinPresets}
+                  selectedId={formState.builtinProvider}
+                  onPick={(preset) =>
+                    setFormState((current) => {
+                      const previousPreset = builtinPresets.find((p) => p.id === current.builtinProvider)
+                      const shouldReplaceName =
+                        !current.channelName.trim() ||
+                        (previousPreset && current.channelName.trim() === previousPreset.suggestedName)
+                      return {
+                        ...current,
+                        channelKind: "builtin",
+                        builtinProvider: preset.id,
+                        type: preset.type,
+                        targetBaseUrl: preset.baseUrl,
+                        channelName: shouldReplaceName ? preset.suggestedName : current.channelName,
+                        authHeader: "auto",
+                        autoSyncModels: preset.defaultAutoSyncModels ?? false,
+                      }
+                    })
+                  }
+                />
+              ) : null}
 
               <Field>
                 <FieldLabel htmlFor="create-channel-name">{t("providers.channelNameLabel")}</FieldLabel>
@@ -1352,6 +1662,7 @@ export function ProvidersPage({
                   <FieldLabel>{t("providers.typeLabel")}</FieldLabel>
                   <SegmentedToggle
                     value={formState.type}
+                    disabled={presetLocked}
                     onChange={(value) => setFormState((current) => ({ ...current, type: value as ProviderFormState["type"] }))}
                     options={[
                       { value: "openai", label: "OpenAI" },
@@ -1383,7 +1694,7 @@ export function ProvidersPage({
                 />
                 <FieldDescription>
                   {presetLocked
-                    ? t("providers.targetUrlPresetHint")
+                    ? t("providers.builtinLockedHint")
                     : formState.type === "openai"
                       ? t("providers.targetUrlOpenaiHint")
                       : t("providers.targetUrlAnthropicHint")}
@@ -1769,6 +2080,7 @@ export function ProvidersPage({
                     for (const p of parsed.providers) {
                       const payload: ProviderMutationPayload = {
                         channelName: p.channelName,
+                        ...(p.builtinProvider !== undefined ? { builtinProvider: p.builtinProvider } : {}),
                         type: p.type,
                         targetBaseUrl: p.targetBaseUrl,
                         systemPrompt: p.systemPrompt ?? null,

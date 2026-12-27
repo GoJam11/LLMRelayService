@@ -193,11 +193,84 @@ export const MANAGEMENT_COMPONENT_SCHEMAS: Record<string, JsonSchema> = {
     required: ['model'],
     additionalProperties: true,
   },
+  BuiltinProvider: {
+    type: 'object',
+    description: 'Registry entry for a built-in provider channel.',
+    properties: {
+      id: { type: 'string' },
+      label: { type: 'string' },
+      type: { type: 'string', enum: ['openai', 'anthropic'] },
+      baseUrl: { type: 'string' },
+      matchBaseUrls: { type: 'array', items: { type: 'string' } },
+      suggestedName: { type: 'string' },
+      defaultAuthHeader: { type: 'string', enum: ['authorization', 'x-api-key'] },
+      defaultAutoSyncModels: { type: 'boolean' },
+      iconText: { type: 'string' },
+      iconBg: { type: 'string' },
+      iconFg: { type: 'string' },
+      capabilities: {
+        type: 'object',
+        properties: {
+          quota: { type: 'boolean' },
+        },
+        required: ['quota'],
+      },
+    },
+    required: ['id', 'label', 'type', 'baseUrl', 'suggestedName', 'defaultAuthHeader', 'capabilities'],
+  },
+  ProviderQuotaWindow: {
+    type: 'object',
+    properties: {
+      id: { type: 'string' },
+      period: { type: 'string', enum: ['5h', 'daily', 'weekly', 'monthly', 'balance', 'other'] },
+      label: { type: 'string' },
+      unit: { type: 'string', enum: ['usd', 'tokens', 'requests', 'credits'] },
+      limit: { type: ['number', 'null'] },
+      used: { type: ['number', 'null'] },
+      remaining: { type: ['number', 'null'] },
+      remainingPercent: { type: ['number', 'null'] },
+      usedPercent: { type: ['number', 'null'] },
+      startedAt: { type: ['string', 'null'] },
+      resetsAt: { type: ['string', 'null'] },
+      status: { type: 'string', enum: ['active', 'idle', 'exhausted', 'available'] },
+    },
+    required: ['id', 'period', 'label', 'unit', 'status'],
+  },
+  ProviderQuota: {
+    type: 'object',
+    properties: {
+      channelName: { type: 'string' },
+      builtinProvider: { type: 'string' },
+      builtinProviderLabel: { type: 'string' },
+      currency: { type: 'string', const: 'USD' },
+      balance: { type: ['number', 'null'] },
+      totalUsed: { type: ['number', 'null'] },
+      windows: { type: 'array', items: ref('ProviderQuotaWindow') },
+      fetchedAt: { type: 'integer' },
+      cached: { type: 'boolean' },
+      raw: { description: 'Raw upstream credits response payload when available.' },
+    },
+    required: ['channelName', 'builtinProvider', 'builtinProviderLabel', 'currency', 'windows', 'fetchedAt', 'cached'],
+  },
   Provider: {
     type: 'object',
     properties: {
       channelName: { type: 'string', description: 'Unique channel identifier (letters, numbers, ., _, -).' },
       providerUuid: { type: 'string' },
+      channelKind: {
+        type: 'string',
+        enum: ['builtin', 'custom'],
+        description: 'Whether the channel uses a built-in provider preset or a custom endpoint.',
+      },
+      builtinProvider: {
+        type: ['string', 'null'],
+        description: 'Built-in provider identifier (e.g. "vercel", "openai"), or null for custom channels.',
+      },
+      builtinProviderLabel: { type: ['string', 'null'] },
+      supportsQuota: {
+        type: 'boolean',
+        description: 'Whether live remaining-quota lookup is supported for this channel.',
+      },
       type: { type: 'string', enum: ['openai', 'anthropic'] },
       targetBaseUrl: { type: 'string', description: 'OpenAI-compatible URLs usually include /v1; Anthropic-compatible may omit /v1.' },
       systemPrompt: { type: ['string', 'null'] },
@@ -230,8 +303,12 @@ export const MANAGEMENT_COMPONENT_SCHEMAS: Record<string, JsonSchema> = {
     type: 'object',
     properties: {
       channelName: { type: 'string', description: 'Unique channel name (must start with alphanumeric; allows ., _, -).' },
+      builtinProvider: {
+        type: ['string', 'null'],
+        description: 'Optional built-in provider ID (e.g. "vercel"). When set, type and targetBaseUrl default to the registry values and are locked.',
+      },
       type: { type: 'string', enum: ['openai', 'anthropic'], default: 'openai' },
-      targetBaseUrl: { type: 'string', description: 'Upstream base URL (include /v1 for OpenAI-compatible channels).' },
+      targetBaseUrl: { type: 'string', description: 'Upstream base URL (include /v1 for OpenAI-compatible channels). Optional when builtinProvider is provided.' },
       systemPrompt: { type: ['string', 'null'] },
       models: {
         type: 'array',
@@ -253,13 +330,17 @@ export const MANAGEMENT_COMPONENT_SCHEMAS: Record<string, JsonSchema> = {
       claudeCodeCompat: { type: ['boolean', 'null'] },
       enabled: { type: ['boolean', 'null'], default: true },
     },
-    required: ['channelName', 'targetBaseUrl'],
+    required: ['channelName'],
   },
   ProviderUpdateInput: {
     type: 'object',
     description: 'Partial update payload; omitted fields remain unchanged (including enabled).',
     properties: {
       channelName: { type: 'string', description: 'Optional new channel name (renames the channel).' },
+      builtinProvider: {
+        type: ['string', 'null'],
+        description: 'Set to a built-in provider ID to bind, or null to switch to a custom channel.',
+      },
       type: { type: 'string', enum: ['openai', 'anthropic'] },
       targetBaseUrl: { type: 'string' },
       systemPrompt: { type: ['string', 'null'] },
@@ -731,6 +812,17 @@ export const MANAGEMENT_OPERATIONS = [
 
   // ── Providers ─────────────────────────────────────────────────────────────
   {
+    id: 'list_builtin_providers',
+    tag: 'Providers',
+    method: 'GET',
+    path: '/builtin-providers',
+    summary: 'List built-in provider definitions',
+    description: 'Return all built-in provider presets and their capabilities (e.g. quota lookup support).',
+    auth: true,
+    responseSchema: dataEnvelope({ type: 'array', items: ref('BuiltinProvider') }),
+    mcpAnnotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
+  },
+  {
     id: 'list_providers',
     tag: 'Providers',
     method: 'GET',
@@ -864,6 +956,27 @@ export const MANAGEMENT_OPERATIONS = [
       example: { model: 'gpt-4o-mini' },
     },
     responseSchema: dataEnvelope(ref('ProviderTestResult')),
+    mcpAnnotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
+  },
+  {
+    id: 'get_provider_quota',
+    tag: 'Providers',
+    method: 'GET',
+    path: '/providers/:channelName/quota',
+    summary: 'Fetch remaining quota for a built-in provider',
+    description: 'Query live remaining credits and quota windows (e.g. 5h rolling window, monthly Token Pass, balance) for supported built-in providers such as Vercel AI Gateway.',
+    auth: true,
+    pathParams: [
+      { name: 'channelName', description: 'Channel identifier.', required: true, schema: { type: 'string' } },
+    ],
+    queryParams: [
+      {
+        name: 'refresh',
+        description: 'Set to "true" to bypass the 30s server cache.',
+        schema: { type: 'string', enum: ['true', 'false'] },
+      },
+    ],
+    responseSchema: dataEnvelope(ref('ProviderQuota')),
     mcpAnnotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
   },
   {

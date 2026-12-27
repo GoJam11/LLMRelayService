@@ -92,6 +92,7 @@ export const consoleApiKeys = sqliteTable('console_api_keys', {
 export const consoleProviders = sqliteTable('console_providers', {
   channelName: text('channel_name').primaryKey(),
   providerUuid: text('provider_uuid').notNull().default(''),
+  builtinProvider: text('builtin_provider'),
   type: text('type').notNull(),
   targetBaseUrl: text('target_base_url').notNull(),
   systemPrompt: text('system_prompt'),

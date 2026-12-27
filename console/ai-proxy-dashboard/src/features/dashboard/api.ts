@@ -1,4 +1,5 @@
 import type {
+  BuiltinProviderDefinition,
   ConsoleCreateKeyPayload,
   GatewayTimeoutSettings,
   GatewayTimeoutSettingsPayload,
@@ -19,6 +20,7 @@ import type {
   ModelAliasMutationPayload,
   ProviderInfo,
   ProviderMutationPayload,
+  ProviderQuotaSnapshot,
   RequestDetailPrunePayload,
   RequestDetailStorageSettings,
   RequestDetailStorageSettingsPayload,
@@ -125,6 +127,18 @@ export async function login(password: string): Promise<void> {
 
 export async function logout(): Promise<void> {
   await requestJson("/__console/logout", { method: "POST" })
+}
+
+export function fetchBuiltinProviders(): Promise<{ builtinProviders: BuiltinProviderDefinition[] }> {
+  return requestJson("/__console/api/builtin-providers")
+}
+
+export function fetchProviderQuota(
+  channelName: string,
+  options?: { refresh?: boolean },
+): Promise<ProviderQuotaSnapshot> {
+  const qs = options?.refresh ? "?refresh=true" : ""
+  return requestJson(`/__console/api/providers/${encodeURIComponent(channelName)}/quota${qs}`)
 }
 
 export function fetchProviders(): Promise<ConsoleProvidersPayload> {

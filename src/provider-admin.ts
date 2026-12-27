@@ -6,6 +6,8 @@
  * 响应包装。函数统一返回 { status, body }，由调用方决定怎么塞进各自的响应外壳。
  */
 import { ensureProviderConfigsLoaded, getChannelModels, getProviderConfig, type ModelInfo } from './config';
+import { resolveBuiltinProviderForConfig } from './builtin-providers';
+import { fetchProviderQuota } from './provider-quota';
 import { ensureModelCatalogLoaded, lookupModelContext } from './model-catalog';
 import { ensurePricingLoaded, getModelPricing } from './pricing';
 import { getModelOverrideKey, listModelMetadataOverrides, upsertModelMetadataOverride } from './model-metadata-overrides';
@@ -103,6 +105,45 @@ export async function setChannelModelMetadata(
     };
   } catch (error) {
     return { status: 400, body: { error: error instanceof Error ? error.message : String(error) } };
+  }
+}
+
+/** 查询内置渠道的剩余额度（如 Vercel AI Gateway 5 小时窗口、月度额度与账户余额）。 */
+export async function getProviderQuotaForChannel(
+  channelName: string,
+  options?: { refresh?: boolean; fetchImpl?: typeof fetch },
+): Promise<AdminResult> {
+  await ensureProviderConfigsLoaded();
+
+  const provider = getProviderConfig(channelName);
+  if (!provider) {
+    return { status: 404, body: { error: 'Provider 不存在' } };
+  }
+
+  const builtin = resolveBuiltinProviderForConfig(provider);
+  if (!builtin || !builtin.capabilities.quota) {
+    return { status: 400, body: { error: '该渠道不支持额度查询' } };
+  }
+
+  const auth = provider.auth;
+  if (!auth?.value) {
+    return { status: 400, body: { error: '该渠道未配置认证信息，无法查询剩余额度' } };
+  }
+
+  try {
+    const quota = await fetchProviderQuota(
+      {
+        channelName,
+        builtinProviderId: builtin.id,
+        targetBaseUrl: provider.targetBaseUrl,
+        authHeader: auth.header,
+        authValue: auth.value,
+      },
+      options,
+    );
+    return { status: 200, body: quota };
+  } catch (err) {
+    return { status: 502, body: { error: err instanceof Error ? err.message : String(err) } };
   }
 }
 

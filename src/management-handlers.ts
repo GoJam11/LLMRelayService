@@ -49,6 +49,7 @@ import {
   updateModelAlias,
 } from './console-model-alias-store';
 import {
+  getProviderQuotaForChannel,
   listChannelModelsWithMetadata,
   listUpstreamModelsForChannel,
   previewUpstreamModels,
@@ -57,6 +58,7 @@ import {
   type AdminResult,
   type UpstreamModelsPreviewInput,
 } from './provider-admin';
+import { listBuiltinProviders } from './builtin-providers';
 import { getGatewayTimeoutSettings, updateGatewayTimeoutSettings } from './gateway-timeouts';
 import { getGatewayFailoverPolicy, updateGatewayFailoverPolicy } from './gateway-failover';
 import {
@@ -288,6 +290,11 @@ export const MANAGEMENT_HANDLERS: Record<ManagementOperationId, ManagementHandle
   },
 
   // ── Providers ─────────────────────────────────────────────────────────────
+  list_builtin_providers: async () => ({
+    status: 200,
+    body: { data: listBuiltinProviders() },
+  }),
+
   list_providers: async () => {
     await ensureProviderConfigsLoaded();
     const providers = getProviders();
@@ -381,6 +388,13 @@ export const MANAGEMENT_HANDLERS: Record<ManagementOperationId, ManagementHandle
     const payload = asObject(body);
     const model = typeof payload.model === 'string' && payload.model.trim() ? payload.model : undefined;
     const result = await testProviderConnectivity(channelName, model);
+    return fromAdminResult(result);
+  },
+
+  get_provider_quota: async ({ params, query }) => {
+    const channelName = params?.channelName ?? '';
+    const refresh = query?.refresh === 'true';
+    const result = await getProviderQuotaForChannel(channelName, { refresh });
     return fromAdminResult(result);
   },
 

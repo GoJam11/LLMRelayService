@@ -92,6 +92,13 @@
       "when": 1785200000000,
       "tag": "0012_model_reasoning_json",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1798372815465,
+      "tag": "0013_provider_builtin_channel",
+      "breakpoints": true
     }
   ]
 }

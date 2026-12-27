@@ -1,6 +1,14 @@
 import { createConsoleProviderEntry, deleteConsoleProviderEntry, listConsoleProviderEntries, toggleConsoleProviderEntry, updateConsoleProviderEntry, updateConsoleProviderModels } from './console-provider-store';
 import { listModelAliases } from './console-model-alias-store';
 import { fetchUpstreamModelIds } from './upstream-models';
+import {
+  getBuiltinProviderById,
+  isMatchingBuiltinBaseUrl,
+  matchBuiltinProvider,
+  resolveBuiltinProviderForConfig,
+  type ProviderChannelKind,
+} from './builtin-providers';
+import { clearProviderQuotaCache } from './provider-quota';
 
 export type UpstreamType = 'anthropic' | 'openai';
 export type RouteAuthHeader = 'x-api-key' | 'authorization';
@@ -40,6 +48,8 @@ export interface ConfigEntry {
   responsesMode?: OpenAiResponsesMode;
   extraFields?: Record<string, unknown>;
   providerUuid?: string;
+  /** 内置渠道 ID（例如 vercel、openai、anthropic）；为 null/空时表示自定义渠道。 */
+  builtinProvider?: string | null;
   /** 开启后，渠道模型列表由上游 /v1/models 自动同步（保存时立即同步，之后每 24h 定时同步）。 */
   autoSyncModels?: boolean;
   /**
@@ -92,6 +102,10 @@ export interface ProviderInfo {
   responsesMode?: OpenAiResponsesMode;
   extraFields: Record<string, unknown> | null;
   providerUuid: string;
+  channelKind: ProviderChannelKind;
+  builtinProvider: string | null;
+  builtinProviderLabel: string | null;
+  supportsQuota: boolean;
   autoSyncModels: boolean;
   claudeCodeCompat: boolean;
 }
@@ -103,6 +117,7 @@ export interface ProviderMutationAuthInput {
 
 export interface ProviderMutationInput {
   channelName?: string;
+  builtinProvider?: string | null;
   type?: UpstreamType;
   targetBaseUrl?: string;
   systemPrompt?: string | null;
@@ -195,6 +210,7 @@ export function validateConfigEntries(entries: Record<string, RawConfigEntry>): 
     const auth = normalizeStaticAuthInput(entry.auth, type);
     const extraFields = normalizeExtraFields(entry.extraFields);
     const providerUuid = normalizeOptionalString(entry.providerUuid);
+    const builtinProvider = normalizeOptionalString(entry.builtinProvider);
     const responsesMode = normalizeOpenAiResponsesMode(
       entry.responsesMode ?? extraFields?.[RESPONSES_MODE_EXTRA_FIELD],
       type,
@@ -213,6 +229,7 @@ export function validateConfigEntries(entries: Record<string, RawConfigEntry>): 
       ...(responsesMode ? { responsesMode } : {}),
       ...(normalizedExtraFields ? { extraFields: normalizedExtraFields } : {}),
       ...(providerUuid ? { providerUuid } : {}),
+      ...(builtinProvider ? { builtinProvider } : {}),
       ...(entry.autoSyncModels === true ? { autoSyncModels: true } : {}),
       ...(type === 'anthropic' && entry.claudeCodeCompat === true ? { claudeCodeCompat: true } : {}),
     };
@@ -433,6 +450,7 @@ function buildProviderInfo(
 ): ProviderInfo {
   const providerType = entry.type ?? 'openai';
   const extraFields = stripResponsesModeFromExtraFields(entry.extraFields);
+  const builtin = resolveBuiltinProviderForConfig(entry);
 
   return {
     channelName,
@@ -457,6 +475,10 @@ function buildProviderInfo(
       : {}),
     extraFields: extraFields ?? null,
     providerUuid: entry.providerUuid ?? '',
+    channelKind: builtin ? 'builtin' : 'custom',
+    builtinProvider: builtin?.id ?? null,
+    builtinProviderLabel: builtin?.label ?? null,
+    supportsQuota: builtin?.capabilities.quota === true,
     autoSyncModels: entry.autoSyncModels === true,
     claudeCodeCompat: entry.claudeCodeCompat === true,
   };
@@ -644,12 +666,60 @@ function normalizeStaticAuthInput(value: unknown, type: UpstreamType, existingAu
 }
 
 function buildNormalizedEntry(payload: ProviderMutationInput, existingEntry?: ConfigEntry): ConfigEntry {
-  const type = payload.type === undefined
-    ? (existingEntry?.type ?? 'openai')
-    : normalizeProviderType(payload.type);
-  const targetBaseUrl = payload.targetBaseUrl === undefined
-    ? normalizeTargetBaseUrl(existingEntry?.targetBaseUrl)
-    : normalizeTargetBaseUrl(payload.targetBaseUrl);
+  let explicitBuiltinSelection: 'builtin' | 'custom' | 'unspecified' = 'unspecified';
+  let resolvedBuiltin: ReturnType<typeof getBuiltinProviderById> = null;
+
+  if (payload.builtinProvider !== undefined) {
+    if (payload.builtinProvider === null || payload.builtinProvider.trim() === '') {
+      explicitBuiltinSelection = 'custom';
+      resolvedBuiltin = null;
+    } else {
+      const def = getBuiltinProviderById(payload.builtinProvider);
+      if (!def) {
+        throw new Error(`未知的内置渠道类型: "${payload.builtinProvider}"`);
+      }
+      explicitBuiltinSelection = 'builtin';
+      resolvedBuiltin = def;
+    }
+  } else if (existingEntry) {
+    resolvedBuiltin = resolveBuiltinProviderForConfig(existingEntry);
+  }
+
+  let type: UpstreamType;
+  let targetBaseUrl: string;
+
+  if (resolvedBuiltin) {
+    if (payload.type !== undefined) {
+      const requestedType = normalizeProviderType(payload.type);
+      if (requestedType !== resolvedBuiltin.type) {
+        throw new Error(`内置渠道 "${resolvedBuiltin.label}" 的协议类型固定为 ${resolvedBuiltin.type}，如需修改请切换为自定义渠道`);
+      }
+    }
+    if (payload.targetBaseUrl !== undefined) {
+      const requestedUrl = normalizeTargetBaseUrl(payload.targetBaseUrl);
+      if (!isMatchingBuiltinBaseUrl(resolvedBuiltin, requestedUrl)) {
+        throw new Error(`内置渠道 "${resolvedBuiltin.label}" 的目标地址已锁定为 ${resolvedBuiltin.baseUrl}，如需修改请切换为自定义渠道`);
+      }
+    }
+    type = resolvedBuiltin.type;
+    targetBaseUrl = resolvedBuiltin.baseUrl;
+  } else {
+    type = payload.type === undefined
+      ? (existingEntry?.type ?? 'openai')
+      : normalizeProviderType(payload.type);
+    targetBaseUrl = payload.targetBaseUrl === undefined
+      ? normalizeTargetBaseUrl(existingEntry?.targetBaseUrl)
+      : normalizeTargetBaseUrl(payload.targetBaseUrl);
+
+    if (explicitBuiltinSelection === 'unspecified' && !existingEntry) {
+      resolvedBuiltin = matchBuiltinProvider(type, targetBaseUrl);
+      if (resolvedBuiltin) {
+        type = resolvedBuiltin.type;
+        targetBaseUrl = resolvedBuiltin.baseUrl;
+      }
+    }
+  }
+
   const systemPrompt = payload.systemPrompt === undefined
     ? existingEntry?.systemPrompt
     : normalizeOptionalString(payload.systemPrompt);
@@ -694,6 +764,7 @@ function buildNormalizedEntry(payload: ProviderMutationInput, existingEntry?: Co
     routingVisibility,
   };
 
+  if (resolvedBuiltin) normalized.builtinProvider = resolvedBuiltin.id;
   if (systemPrompt) normalized.systemPrompt = systemPrompt;
   if (auth) normalized.auth = auth;
   if (responsesMode) normalized.responsesMode = responsesMode;
@@ -1025,6 +1096,10 @@ export async function updateProvider(channelName: string, input: ProviderMutatio
 
   try {
     await updateConsoleProviderEntry(normalizedChannelName, nextChannelName, entry);
+    clearProviderQuotaCache(normalizedChannelName);
+    if (nextChannelName !== normalizedChannelName) {
+      clearProviderQuotaCache(nextChannelName);
+    }
     await refreshProviderConfigs();
   } catch (error) {
     restoreProviderConfigs(snapshot);
@@ -1047,6 +1122,7 @@ export async function deleteProvider(channelName: string): Promise<void> {
 
   try {
     await deleteConsoleProviderEntry(normalizedChannelName);
+    clearProviderQuotaCache(normalizedChannelName);
     await refreshProviderConfigs();
   } catch (error) {
     restoreProviderConfigs(snapshot);

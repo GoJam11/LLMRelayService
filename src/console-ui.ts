@@ -9,6 +9,7 @@ import { createManagedApiKey, deleteManagedApiKey, getManagedApiKey, listManaged
 import { parseApiKeyCostQuotaLimit } from './api-key-quota';
 import { createModelAlias, deleteModelAlias, listModelAliases, toggleModelAlias, updateModelAlias } from './console-model-alias-store';
 import {
+  getProviderQuotaForChannel,
   listChannelModelsWithMetadata,
   listUpstreamModelsForChannel,
   previewUpstreamModels,
@@ -16,6 +17,7 @@ import {
   testProviderConnectivity,
   type UpstreamModelsPreviewInput,
 } from './provider-admin';
+import { listBuiltinProviders } from './builtin-providers';
 import { getGatewayTimeoutSettings, updateGatewayTimeoutSettings } from './gateway-timeouts';
 import { getGatewayFailoverPolicy, updateGatewayFailoverPolicy } from './gateway-failover';
 import { getRequestDetailStorageSettings, updateRequestDetailStorageSettings } from './gateway-request-detail-storage';
@@ -600,6 +602,17 @@ export function registerConsoleRoutes(app: Hono<any>): void {
     return c.json(detail);
   });
 
+  app.get('/__console/api/builtin-providers', async (c) => {
+    if (!isPasswordConfigured()) {
+      return c.json({ error: 'GATEWAY_API_KEY 未设置' }, 503);
+    }
+    if (!isAuthenticated(c)) {
+      return c.json({ error: '未授权' }, 401);
+    }
+
+    return c.json({ builtinProviders: listBuiltinProviders() });
+  });
+
   app.get('/__console/api/providers', async (c) => {
     if (!isPasswordConfigured()) {
       return c.json({ error: 'GATEWAY_API_KEY 未设置' }, 503);
@@ -732,6 +745,19 @@ export function registerConsoleRoutes(app: Hono<any>): void {
     } catch (error) {
       return c.json({ error: error instanceof Error ? error.message : String(error) }, resolveProviderMutationStatus(error));
     }
+  });
+
+  app.get('/__console/api/providers/:channelName/quota', async (c) => {
+    if (!isPasswordConfigured()) {
+      return c.json({ error: 'GATEWAY_API_KEY 未设置' }, 503);
+    }
+    if (!isAuthenticated(c)) {
+      return c.json({ error: '未授权' }, 401);
+    }
+
+    const refresh = c.req.query('refresh') === 'true';
+    const result = await getProviderQuotaForChannel(c.req.param('channelName'), { refresh });
+    return c.json(result.body as object, result.status);
   });
 
   app.get('/__console/api/providers/:channelName/upstream-models', async (c) => {

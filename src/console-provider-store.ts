@@ -29,6 +29,7 @@ interface ConfigEntry {
   routingVisibility?: RoutingVisibility;
   extraFields?: Record<string, unknown>;
   providerUuid?: string;
+  builtinProvider?: string | null;
   autoSyncModels?: boolean;
   claudeCodeCompat?: boolean;
 }
@@ -96,6 +97,7 @@ function rowToConfigEntry(row: typeof consoleProviders.$inferSelect): ConfigEntr
       ? { extraFields: JSON.parse(row.extraFieldsJson) as Record<string, unknown> }
       : {}),
     providerUuid: row.providerUuid || '',
+    ...(row.builtinProvider ? { builtinProvider: row.builtinProvider } : {}),
     ...(row.autoSyncModels === 1 ? { autoSyncModels: true } : {}),
     ...(row.claudeCodeCompat === 1 ? { claudeCodeCompat: true } : {}),
   };
@@ -105,6 +107,7 @@ function serializeEntry(channelName: string, entry: ConfigEntry, now = Date.now(
   return {
     channelName,
     providerUuid: providerUuid ?? entry.providerUuid ?? randomUUID(),
+    builtinProvider: entry.builtinProvider ?? null,
     type: entry.type ?? 'openai',
     targetBaseUrl: entry.targetBaseUrl,
     systemPrompt: entry.systemPrompt ?? null,
@@ -161,6 +164,7 @@ export async function upsertConsoleProviderEntry(channelName: string, entry: Con
     .onConflictDoUpdate({
       target: consoleProviders.channelName,
       set: {
+        builtinProvider: entry.builtinProvider ?? null,
         type: entry.type ?? 'openai',
         targetBaseUrl: entry.targetBaseUrl,
         systemPrompt: entry.systemPrompt ?? null,
@@ -190,6 +194,7 @@ export async function updateConsoleProviderEntry(currentChannelName: string, nex
   const rows = await db.update(consoleProviders)
     .set({
       channelName: nextChannelName,
+      builtinProvider: entry.builtinProvider ?? null,
       type: entry.type ?? 'openai',
       targetBaseUrl: entry.targetBaseUrl,
       systemPrompt: entry.systemPrompt ?? null,

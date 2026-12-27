@@ -29,6 +29,13 @@
       "when": 1798287303731,
       "tag": "0003_model_metadata_overrides_reasoning_json",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1798372777903,
+      "tag": "0004_provider_builtin_channel",
+      "breakpoints": true
     }
   ]
 }
