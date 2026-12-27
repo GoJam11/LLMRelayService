@@ -1,4 +1,5 @@
 import {
+  buildPendingRequestCostSnapshot,
   buildRequestCostSnapshot,
   ensurePricingLoaded,
   evaluateRowCost,
@@ -183,6 +184,9 @@ interface ConsoleRequestRow {
   token_usage_estimated: number | string;
   cost_pricing_json: string | null;
   cost_snapshot_json: string | null;
+  cost_usd: number | null;
+  list_cost_usd: number | null;
+  actual_cost_usd: number | null;
   failover_from: string | null;
   failover_chain_json: string | null;
   original_route_prefix: string | null;
@@ -301,6 +305,9 @@ type ConsoleRequestListRow = Pick<ConsoleRequestRow,
   | 'token_usage_estimated'
   | 'cost_pricing_json'
   | 'cost_snapshot_json'
+  | 'cost_usd'
+  | 'list_cost_usd'
+  | 'actual_cost_usd'
   | 'failover_from'
   | 'failover_chain_json'
   | 'original_route_prefix'
@@ -494,6 +501,9 @@ type ConsoleUsageRow = {
   completed_at: number | null;
   cost_pricing_json: string | null;
   cost_snapshot_json: string | null;
+  cost_usd: number | null;
+  list_cost_usd: number | null;
+  actual_cost_usd: number | null;
   failover_from: string | null;
 };
 
@@ -612,9 +622,31 @@ function resolveChannelPricingPolicy(
   );
 }
 
-// Cost is computed from the snapshot frozen when the request ran (cost_snapshot_json).
-// For legacy rows recorded before dual-pricing existed, reconstruct a snapshot from
-// legacy cost_pricing_json (treated as list pricing) or current pricing + channel policy.
+// Cost is read purely from the persisted DB values (cost_snapshot_json + cost_usd /
+// list_cost_usd / actual_cost_usd) whenever a row is finalized, so editing model prices,
+// discount multipliers, or billing modes later NEVER changes historical requests.
+// Legacy rows recorded before finalization fall back to live pricing reconstruction until
+// `backfillMissingRequestCosts()` freezes them.
+interface PersistedRowCosts {
+  cost_usd?: number | null;
+  list_cost_usd?: number | null;
+  actual_cost_usd?: number | null;
+}
+
+function parseFinalizedSnapshot(costSnapshotJson: string | null | undefined): RequestCostSnapshot | null {
+  const snapshot = parseJson<RequestCostSnapshot>(costSnapshotJson ?? null);
+  if (
+    !snapshot ||
+    snapshot.finalized === false ||
+    typeof snapshot.list_cost !== 'number' ||
+    typeof snapshot.actual_cost !== 'number' ||
+    (snapshot.billing_mode !== 'list' && snapshot.billing_mode !== 'actual')
+  ) {
+    return null;
+  }
+  return snapshot;
+}
+
 function evaluateStoredRowCost(
   usage: {
     input_tokens?: number;
@@ -632,23 +664,84 @@ function evaluateStoredRowCost(
   models: string[],
   overrides: Map<string, ModelMetadataOverride> | undefined,
   costMode: CostViewMode,
+  persistedCosts?: PersistedRowCosts,
 ): ReturnType<typeof evaluateRowCost> & { model: string } {
+  const finalizedSnapshot = parseFinalizedSnapshot(costSnapshotJson);
+  const persistedCost = normalizeNullableNumber(persistedCosts?.cost_usd);
+  const persistedListCost = normalizeNullableNumber(persistedCosts?.list_cost_usd);
+  const persistedActualCost = normalizeNullableNumber(persistedCosts?.actual_cost_usd);
+
+  if (finalizedSnapshot) {
+    // Authoritative numeric DB columns win when populated; never consult live pricing or channel config.
+    const authoritativeSnapshot: RequestCostSnapshot = {
+      ...finalizedSnapshot,
+      list_cost: persistedListCost ?? finalizedSnapshot.list_cost,
+      actual_cost: persistedActualCost ?? finalizedSnapshot.actual_cost,
+    };
+    const neutralPolicy: EffectivePricingPolicy = {
+      billingMode: authoritativeSnapshot.billing_mode,
+      discountMultiplier: authoritativeSnapshot.discount_multiplier ?? 1,
+      preferUpstreamCost: false,
+      actualPricingOverride: null,
+    };
+    const evaluated = evaluateRowCost(
+      usage,
+      upstreamType,
+      costMode,
+      authoritativeSnapshot,
+      null,
+      neutralPolicy,
+    );
+    return {
+      ...evaluated,
+      model: authoritativeSnapshot.pricing_model ?? models[0] ?? '',
+    };
+  }
+
+  if (persistedCost != null) {
+    // Numeric DB columns are populated even if snapshot JSON is absent/pending — stay pure-DB.
+    const legacyListPricing = parseJson<ModelPricing>(costPricingJson ?? null);
+    const listCost = persistedListCost ?? persistedCost;
+    const actualCost = persistedActualCost ?? persistedCost;
+    const synthesized: RequestCostSnapshot = {
+      finalized: true,
+      billing_mode: 'list',
+      list_pricing: legacyListPricing,
+      actual_pricing: legacyListPricing,
+      discount_multiplier: 1,
+      list_cost: listCost,
+      actual_cost: actualCost,
+      actual_source: 'list_fallback',
+    };
+    const neutralPolicy: EffectivePricingPolicy = {
+      billingMode: 'list',
+      discountMultiplier: 1,
+      preferUpstreamCost: false,
+      actualPricingOverride: null,
+    };
+    const evaluated = evaluateRowCost(
+      usage,
+      upstreamType,
+      costMode,
+      synthesized,
+      null,
+      neutralPolicy,
+    );
+    return {
+      ...evaluated,
+      model: models[0] ?? '',
+    };
+  }
+
+  // Unbackfilled legacy row: reconstruct dynamically from legacy cost_pricing_json or current catalog.
   const resolved = resolveRowPricing(costPricingJson, routePrefix, models, overrides);
-  const snapshot = parseJson<RequestCostSnapshot>(costSnapshotJson ?? null);
-  const validSnapshot =
-    snapshot &&
-    typeof snapshot.list_cost === 'number' &&
-    typeof snapshot.actual_cost === 'number' &&
-    (snapshot.billing_mode === 'list' || snapshot.billing_mode === 'actual')
-      ? snapshot
-      : null;
   const model = resolved?.model ?? models[0] ?? '';
   const policy = resolveChannelPricingPolicy(routePrefix, model || undefined, overrides);
   const evaluated = evaluateRowCost(
     usage,
     upstreamType,
     costMode,
-    validSnapshot,
+    null,
     resolved?.pricing ?? null,
     policy,
   );
@@ -781,6 +874,7 @@ function updateUsageAccumulator(
       getPricingModelCandidates(row.response_model, row.request_model),
       overrides,
       costMode,
+      row,
     );
     const cost = evaluated.breakdown;
 
@@ -945,6 +1039,9 @@ async function listUsageRows(filters?: ConsoleQueryFilters): Promise<ConsoleUsag
     completed_at: consoleRequests.completedAt,
     cost_pricing_json: consoleRequests.costPricingJson,
     cost_snapshot_json: consoleRequests.costSnapshotJson,
+    cost_usd: consoleRequests.costUsd,
+    list_cost_usd: consoleRequests.listCostUsd,
+    actual_cost_usd: consoleRequests.actualCostUsd,
     failover_from: consoleRequests.failoverFrom,
   }).from(consoleRequests)
     .where(buildRequestWhere(filters));
@@ -975,6 +1072,9 @@ async function listUsageRows(filters?: ConsoleQueryFilters): Promise<ConsoleUsag
     completed_at: normalizeNullableNumber(row.completed_at),
     cost_pricing_json: row.cost_pricing_json ?? null,
     cost_snapshot_json: row.cost_snapshot_json ?? null,
+    cost_usd: normalizeNullableNumber(row.cost_usd),
+    list_cost_usd: normalizeNullableNumber(row.list_cost_usd),
+    actual_cost_usd: normalizeNullableNumber(row.actual_cost_usd),
     failover_from: row.failover_from ?? null,
   }));
 }
@@ -1073,6 +1173,7 @@ async function buildUsageStats(filters?: ConsoleQueryFilters): Promise<ConsoleUs
         getPricingModelCandidates(row.response_model, row.request_model),
         overrides,
         costMode,
+        row,
       );
       point.total_cost += evaluated.cost;
 
@@ -1396,6 +1497,9 @@ function toCamelCaseRow(row: typeof consoleRequests.$inferSelect): ConsoleReques
     token_usage_estimated: row.tokenUsageEstimated,
     cost_pricing_json: row.costPricingJson,
     cost_snapshot_json: row.costSnapshotJson ?? null,
+    cost_usd: normalizeNullableNumber(row.costUsd),
+    list_cost_usd: normalizeNullableNumber(row.listCostUsd),
+    actual_cost_usd: normalizeNullableNumber(row.actualCostUsd),
     failover_from: row.failoverFrom,
     failover_chain_json: row.failoverChainJson,
     original_route_prefix: row.originalRoutePrefix,
@@ -1475,6 +1579,7 @@ function withCalculatedUsage(
   costPricingJson?: string | null,
   costSnapshotJson?: string | null,
   costMode: CostViewMode = 'configured',
+  persistedCosts?: PersistedRowCosts,
 ): ResponseUsageForConsole {
   const evaluated = evaluateStoredRowCost(
     responseUsage,
@@ -1485,6 +1590,7 @@ function withCalculatedUsage(
     getPricingModelCandidates(responseUsage.model, requestModel),
     overrides,
     costMode,
+    persistedCosts,
   );
 
   return {
@@ -1556,6 +1662,7 @@ function mapListRow(
     row.cost_pricing_json,
     row.cost_snapshot_json,
     costMode,
+    row,
   );
   const sourceRequestType = ((row as any).source_request_type ?? 'unknown') as DetectedRequestKind;
 
@@ -1608,6 +1715,7 @@ async function mapRow(row: ConsoleRequestRow, costMode: CostViewMode = 'configur
     row.cost_pricing_json,
     row.cost_snapshot_json,
     costMode,
+    row,
   );
 
   return {
@@ -1870,9 +1978,37 @@ function normalizeOffset(offset: number): number {
   return Math.max(0, Math.trunc(offset));
 }
 
-// Resolve the dual-track pricing snapshot effective at response time. Both list and actual
-// costs are frozen in `cost_snapshot_json`, and the API key quota is charged according to the
-// effective billing mode (API 正价 or 渠道实际折扣价).
+// Capture pricing policy and unit prices when a request is dispatched so any changes made
+// while the request is in flight (or afterward) never rewrite its billed cost.
+async function captureDispatchPricingSnapshot(
+  routePrefix: string,
+  requestModel: string,
+): Promise<{ pricing: ModelPricing | null; snapshot: RequestCostSnapshot } | null> {
+  try {
+    await Promise.all([
+      ensureProviderConfigsLoaded(),
+      ensurePricingLoadedSafely({ scope: 'dispatch_snapshot', route_prefix: routePrefix, model: requestModel }),
+    ]);
+    const overrides = await listModelMetadataOverrides();
+    const models = getPricingModelCandidates(requestModel);
+    const listResolved = getEffectivePricing(routePrefix, models, overrides);
+    const pricingModel = listResolved?.model ?? models[0] ?? null;
+    const policy = resolveChannelPricingPolicy(routePrefix, pricingModel ?? undefined, overrides);
+    const snapshot = buildPendingRequestCostSnapshot(listResolved?.pricing ?? null, policy, pricingModel);
+    const activePricing = snapshot.billing_mode === 'actual'
+      ? (snapshot.actual_pricing ?? snapshot.list_pricing ?? null)
+      : (snapshot.list_pricing ?? null);
+    return { pricing: activePricing, snapshot };
+  } catch (error) {
+    console.warn('[CONSOLE_PRICING_DISPATCH_ERR]', { route_prefix: routePrefix, request_model: requestModel, error });
+    return null;
+  }
+}
+
+// Resolve the dual-track pricing snapshot effective at response time.
+// If `saveConsoleRequest` already froze a dispatch-time pending snapshot (`finalized: false`),
+// reuse its frozen unit prices and billing policy verbatim so in-flight price edits cannot
+// alter the request's cost. Both numeric columns and `cost_snapshot_json` are persisted on save.
 async function resolveRequestPricing(
   requestId: string,
   responseUsage: ResponseUsageForConsole,
@@ -1887,23 +2023,73 @@ async function resolveRequestPricing(
     upstreamType: consoleRequests.upstreamType,
     requestModel: consoleRequests.requestModel,
     responseModel: consoleRequests.responseModel,
+    costSnapshotJson: consoleRequests.costSnapshotJson,
+    costPricingJson: consoleRequests.costPricingJson,
   }).from(consoleRequests)
     .where(eq(consoleRequests.requestId, requestId))
     .limit(1);
 
   if (!request) return null;
 
-  await Promise.all([
-    ensureProviderConfigsLoaded(),
-    ensurePricingLoadedSafely({ request_id: requestId }),
-  ]);
-
   const upstreamType: UpstreamTypeForConsole = request.upstreamType === 'openai' ? 'openai' : 'anthropic';
-  const models = getPricingModelCandidates(responseUsage.model, request.responseModel, request.requestModel);
-  const overrides = await listModelMetadataOverrides();
-  const listResolved = getEffectivePricing(request.routePrefix, models, overrides);
-  const policy = resolveChannelPricingPolicy(request.routePrefix, listResolved?.model ?? models[0], overrides);
-  const snapshot = buildRequestCostSnapshot(responseUsage, listResolved?.pricing ?? null, policy, upstreamType);
+  const existingSnapshot = parseJson<RequestCostSnapshot>(request.costSnapshotJson ?? null);
+  const hasPendingDispatchSnapshot =
+    existingSnapshot != null &&
+    existingSnapshot.finalized === false &&
+    (existingSnapshot.billing_mode === 'list' || existingSnapshot.billing_mode === 'actual');
+
+  let effectiveListPricing: ModelPricing | null = null;
+  let pricingModel: string | null = null;
+  let policy: EffectivePricingPolicy;
+
+  if (hasPendingDispatchSnapshot && existingSnapshot) {
+    policy = {
+      billingMode: existingSnapshot.billing_mode,
+      discountMultiplier:
+        typeof existingSnapshot.discount_multiplier === 'number' &&
+        Number.isFinite(existingSnapshot.discount_multiplier) &&
+        existingSnapshot.discount_multiplier >= 0
+          ? existingSnapshot.discount_multiplier
+          : 1,
+      preferUpstreamCost: existingSnapshot.prefer_upstream_cost === true,
+      actualPricingOverride: existingSnapshot.actual_pricing_override ?? null,
+    };
+
+    if (existingSnapshot.list_pricing != null) {
+      effectiveListPricing = existingSnapshot.list_pricing;
+      pricingModel = existingSnapshot.pricing_model ?? request.requestModel;
+    } else {
+      // Request model had no price at dispatch (e.g. wildcard/auto route); fall back to response model.
+      await Promise.all([
+        ensureProviderConfigsLoaded(),
+        ensurePricingLoadedSafely({ request_id: requestId }),
+      ]);
+      const models = getPricingModelCandidates(responseUsage.model, request.responseModel, request.requestModel);
+      const overrides = await listModelMetadataOverrides();
+      const listResolved = getEffectivePricing(request.routePrefix, models, overrides);
+      effectiveListPricing = listResolved?.pricing ?? null;
+      pricingModel = listResolved?.model ?? existingSnapshot.pricing_model ?? models[0] ?? null;
+    }
+  } else {
+    await Promise.all([
+      ensureProviderConfigsLoaded(),
+      ensurePricingLoadedSafely({ request_id: requestId }),
+    ]);
+    const models = getPricingModelCandidates(responseUsage.model, request.responseModel, request.requestModel);
+    const overrides = await listModelMetadataOverrides();
+    const listResolved = getEffectivePricing(request.routePrefix, models, overrides);
+    effectiveListPricing = listResolved?.pricing ?? null;
+    pricingModel = listResolved?.model ?? models[0] ?? null;
+    policy = resolveChannelPricingPolicy(request.routePrefix, pricingModel ?? undefined, overrides);
+  }
+
+  const snapshot = buildRequestCostSnapshot(
+    responseUsage,
+    effectiveListPricing,
+    policy,
+    upstreamType,
+    { pricingModel },
+  );
   const activePricing = snapshot.billing_mode === 'actual'
     ? (snapshot.actual_pricing ?? snapshot.list_pricing ?? null)
     : (snapshot.list_pricing ?? null);
@@ -1995,6 +2181,10 @@ export async function saveConsoleRequest(record: ConsoleRequestSnapshotInput): P
         )
     ) as DetectedRequestKind;
 
+    const dispatchPricing = await captureDispatchPricingSnapshot(record.route_prefix, record.request_model);
+    const dispatchCostPricingJson = serializeJson(dispatchPricing?.pricing ?? null);
+    const dispatchCostSnapshotJson = serializeJson(dispatchPricing?.snapshot ?? null);
+
     const txStart = nowPerfMs();
     await db.insert(consoleRequests).values({
       requestId: record.request_id,
@@ -2016,6 +2206,8 @@ export async function saveConsoleRequest(record: ConsoleRequestSnapshotInput): P
       originalHeadersJson: serializeJson(record.original_headers),
       forwardHeadersJson: serializeJson(record.forward_headers),
       responseHeadersJson: null,
+      costPricingJson: dispatchCostPricingJson,
+      costSnapshotJson: dispatchCostSnapshotJson,
       failoverFrom: record.failover_from ?? null,
       failoverChainJson: serializeJson(record.failover_chain.length > 0 ? record.failover_chain : null),
       originalRoutePrefix: record.original_route_prefix ?? null,
@@ -2040,6 +2232,8 @@ export async function saveConsoleRequest(record: ConsoleRequestSnapshotInput): P
         forwardedSummaryJson: serializeJson(record.forwarded_summary),
         originalHeadersJson: serializeJson(record.original_headers),
         forwardHeadersJson: serializeJson(record.forward_headers),
+        costPricingJson: dispatchCostPricingJson,
+        costSnapshotJson: dispatchCostSnapshotJson,
         failoverFrom: record.failover_from ?? null,
         failoverChainJson: serializeJson(record.failover_chain.length > 0 ? record.failover_chain : null),
         originalRoutePrefix: record.original_route_prefix ?? null,
@@ -2084,6 +2278,9 @@ export async function saveConsoleResponse(record: ConsoleResponseSnapshotInput):
       .set({
         costPricingJson: serializeJson(pricingResult?.pricing ?? null),
         costSnapshotJson: serializeJson(pricingResult?.snapshot ?? null),
+        costUsd: pricingResult ? pricingResult.activeCostUsd : 0,
+        listCostUsd: pricingResult ? pricingResult.snapshot.list_cost : 0,
+        actualCostUsd: pricingResult ? pricingResult.snapshot.actual_cost : 0,
         responseStatus: record.response_status,
         responseStatusText: record.response_status_text,
         responseHeadersJson: serializeJson(record.response_headers ?? null),
@@ -2194,6 +2391,9 @@ export async function listConsoleRequests(
     token_usage_estimated: consoleRequests.tokenUsageEstimated,
     cost_pricing_json: consoleRequests.costPricingJson,
     cost_snapshot_json: consoleRequests.costSnapshotJson,
+    cost_usd: consoleRequests.costUsd,
+    list_cost_usd: consoleRequests.listCostUsd,
+    actual_cost_usd: consoleRequests.actualCostUsd,
     failover_from: consoleRequests.failoverFrom,
     failover_chain_json: consoleRequests.failoverChainJson,
     original_route_prefix: consoleRequests.originalRoutePrefix,
@@ -2256,6 +2456,122 @@ export async function getConsoleRequest(
 export async function getConsoleOverview(filters?: { route?: string; model?: string; client?: DetectedRequestKind; created_after?: number; created_before?: number }): Promise<ConsoleOverview> {
   const usage = await buildUsageStats(filters);
   return usage.overview;
+}
+
+/**
+ * Idempotently backfill and permanently freeze numeric cost columns (`cost_usd`,
+ * `list_cost_usd`, `actual_cost_usd`) and `cost_snapshot_json` for completed historical
+ * requests that predate dual-track persisted cost columns.
+ *
+ * - If a row already has a finalized `cost_snapshot_json`, its numeric columns are populated
+ *   directly from that snapshot without consulting live pricing.
+ * - Otherwise, its cost is frozen once from `cost_pricing_json` (when present) or current
+ *   catalog/override pricing + current channel policy.
+ */
+export async function backfillMissingRequestCosts(batchSize = 500): Promise<{ updated: number }> {
+  await consoleStoreReady;
+  const safeBatchSize = Math.min(2000, Math.max(1, Math.trunc(batchSize)));
+  await Promise.all([
+    ensureProviderConfigsLoaded(),
+    ensurePricingLoadedSafely({ scope: 'backfill_missing_request_costs' }),
+  ]);
+  const overrides = await listModelMetadataOverrides();
+
+  let updated = 0;
+  const seenIds = new Set<string>();
+
+  while (true) {
+    const candidates = await db.select({
+      requestId: consoleRequests.requestId,
+      routePrefix: consoleRequests.routePrefix,
+      upstreamType: consoleRequests.upstreamType,
+      requestModel: consoleRequests.requestModel,
+      responseModel: consoleRequests.responseModel,
+      inputTokens: consoleRequests.inputTokens,
+      outputTokens: consoleRequests.outputTokens,
+      cacheCreationInputTokens: consoleRequests.cacheCreationInputTokens,
+      cacheReadInputTokens: consoleRequests.cacheReadInputTokens,
+      cachedInputTokens: consoleRequests.cachedInputTokens,
+      ephemeral5mInputTokens: consoleRequests.ephemeral5mInputTokens,
+      ephemeral1hInputTokens: consoleRequests.ephemeral1hInputTokens,
+      costPricingJson: consoleRequests.costPricingJson,
+      costSnapshotJson: consoleRequests.costSnapshotJson,
+      costUsd: consoleRequests.costUsd,
+    })
+      .from(consoleRequests)
+      .where(and(
+        isNotNull(consoleRequests.responseStatus),
+        or(
+          isNull(consoleRequests.costUsd),
+          isNull(consoleRequests.costSnapshotJson),
+        ),
+      ))
+      .limit(safeBatchSize);
+
+    const pending = candidates.filter((row) => !seenIds.has(row.requestId));
+    if (pending.length === 0) break;
+
+    for (const row of pending) {
+      seenIds.add(row.requestId);
+      const upstreamType: UpstreamTypeForConsole = row.upstreamType === 'openai' ? 'openai' : 'anthropic';
+      const existingFinalized = parseFinalizedSnapshot(row.costSnapshotJson);
+
+      if (existingFinalized) {
+        const activeCostUsd = existingFinalized.billing_mode === 'actual'
+          ? existingFinalized.actual_cost
+          : existingFinalized.list_cost;
+        await db.update(consoleRequests)
+          .set({
+            costUsd: activeCostUsd,
+            listCostUsd: existingFinalized.list_cost,
+            actualCostUsd: existingFinalized.actual_cost,
+          })
+          .where(eq(consoleRequests.requestId, row.requestId));
+        updated += 1;
+        continue;
+      }
+
+      const models = getPricingModelCandidates(row.responseModel, row.requestModel);
+      const resolved = resolveRowPricing(row.costPricingJson, row.routePrefix, models, overrides);
+      const pricingModel = resolved?.model ?? models[0] ?? null;
+      const policy = resolveChannelPricingPolicy(row.routePrefix, pricingModel ?? undefined, overrides);
+      const usage = {
+        input_tokens: normalizeNumber(row.inputTokens),
+        output_tokens: normalizeNumber(row.outputTokens),
+        cache_creation_input_tokens: normalizeNumber(row.cacheCreationInputTokens),
+        cache_read_input_tokens: normalizeNumber(row.cacheReadInputTokens),
+        cached_input_tokens: normalizeNumber(row.cachedInputTokens),
+        ephemeral_5m_input_tokens: normalizeNumber(row.ephemeral5mInputTokens),
+        ephemeral_1h_input_tokens: normalizeNumber(row.ephemeral1hInputTokens),
+      };
+      const snapshot = buildRequestCostSnapshot(
+        usage,
+        resolved?.pricing ?? null,
+        policy,
+        upstreamType,
+        { pricingModel },
+      );
+      const activePricing = snapshot.billing_mode === 'actual'
+        ? (snapshot.actual_pricing ?? snapshot.list_pricing ?? null)
+        : (snapshot.list_pricing ?? null);
+      const activeCostUsd = snapshot.billing_mode === 'actual' ? snapshot.actual_cost : snapshot.list_cost;
+
+      await db.update(consoleRequests)
+        .set({
+          costPricingJson: serializeJson(activePricing),
+          costSnapshotJson: serializeJson(snapshot),
+          costUsd: activeCostUsd,
+          listCostUsd: snapshot.list_cost,
+          actualCostUsd: snapshot.actual_cost,
+        })
+        .where(eq(consoleRequests.requestId, row.requestId));
+      updated += 1;
+    }
+
+    if (candidates.length < safeBatchSize) break;
+  }
+
+  return { updated };
 }
 
 export async function getConsoleGatewayStats(filters?: { route?: string; model?: string; client?: DetectedRequestKind; created_after?: number; created_before?: number }): Promise<ConsoleGatewayStats> {

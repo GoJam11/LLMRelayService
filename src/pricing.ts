@@ -39,7 +39,16 @@ export interface EffectivePricingPolicy {
 }
 
 export interface RequestCostSnapshot {
+  /**
+   * `false` while the request is in flight (captured at dispatch time by `saveConsoleRequest`).
+   * `true` (or omitted on older snapshots) once `saveConsoleResponse` freezes final costs.
+   */
+  finalized?: boolean;
+  /** The model ID whose pricing applied at request time, so reads never consult live tables for labels. */
+  pricing_model?: string | null;
   billing_mode: PricingBillingMode;
+  prefer_upstream_cost?: boolean;
+  actual_pricing_override?: ModelPricing | null;
   list_pricing?: ModelPricing | null;
   actual_pricing?: ModelPricing | null;
   discount_multiplier?: number | null;
@@ -48,6 +57,35 @@ export interface RequestCostSnapshot {
   list_cost: number;
   actual_cost: number;
   actual_source: ActualCostSource;
+}
+
+/**
+ * Freeze pricing policy and unit prices when a request is dispatched, so any edits made
+ * to model prices, discount multipliers, or billing mode while the request is in flight
+ * (or after it completes) cannot alter this request's billed cost.
+ */
+export function buildPendingRequestCostSnapshot(
+  listPricing: ModelPricing | null | undefined,
+  policy: EffectivePricingPolicy,
+  pricingModel?: string | null,
+): RequestCostSnapshot {
+  const normalizedListPricing = listPricing ?? null;
+  const dual = computeDualPricingForModel(normalizedListPricing, policy);
+  return {
+    finalized: false,
+    pricing_model: pricingModel ?? null,
+    billing_mode: policy.billingMode,
+    prefer_upstream_cost: policy.preferUpstreamCost,
+    actual_pricing_override: policy.actualPricingOverride,
+    list_pricing: normalizedListPricing,
+    actual_pricing: dual.actualPricing,
+    discount_multiplier: policy.discountMultiplier,
+    upstream_market_cost: null,
+    upstream_actual_cost: null,
+    list_cost: 0,
+    actual_cost: 0,
+    actual_source: dual.actualSource,
+  };
 }
 
 export interface EvaluatedRowCost {
@@ -144,6 +182,7 @@ export function buildRequestCostSnapshot(
   listPricing: ModelPricing | null | undefined,
   policy: EffectivePricingPolicy,
   upstreamType: PricingUsageUpstreamType,
+  options?: { pricingModel?: string | null },
 ): RequestCostSnapshot {
   const normalizedListPricing = listPricing ?? null;
   const listBreakdown = calculateCostWithPricing(usage, normalizedListPricing, upstreamType);
@@ -202,7 +241,11 @@ export function buildRequestCostSnapshot(
   }
 
   return {
+    finalized: true,
+    ...(options?.pricingModel !== undefined ? { pricing_model: options.pricingModel } : {}),
     billing_mode: policy.billingMode,
+    prefer_upstream_cost: policy.preferUpstreamCost,
+    ...(policy.actualPricingOverride ? { actual_pricing_override: policy.actualPricingOverride } : {}),
     list_pricing: normalizedListPricing,
     actual_pricing: actualPricing,
     discount_multiplier: effectiveMultiplier,

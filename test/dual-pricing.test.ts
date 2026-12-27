@@ -17,16 +17,19 @@ import {
   updateProvider,
 } from '../src/config';
 import {
+  backfillMissingRequestCosts,
   clearConsoleRequests,
   saveConsoleRequest,
   saveConsoleResponse,
   getConsoleUsageStats,
   getConsoleRequest,
+  listConsoleRequests,
 } from '../src/console-store';
 import { createManagedApiKey, deleteManagedApiKey, getManagedApiKey } from '../src/api-keys';
 import { upsertModelMetadataOverride, deleteModelMetadataOverride } from '../src/model-metadata-overrides';
 import { registerOpenApiRoutes } from '../src/openapi-routes';
 import { createDbClient } from '../src/db/client';
+import { eq } from 'drizzle-orm';
 import { consoleRequests } from '../src/db/schema';
 
 const db = createDbClient();
@@ -403,5 +406,176 @@ describe('dual pricing persistence, quota charge, and HTTP API', () => {
 
     const listView = await getConsoleRequest(legacyReqId, { costMode: 'list' });
     expect(listView?.record.response_usage.cost).toBeCloseTo(1, 5);
+  });
+
+  it('freezes pricing at request dispatch so in-flight price/channel edits do not affect the request', async () => {
+    await createProvider({
+      channelName: CH_DISCOUNT,
+      builtinProvider: null,
+      type: 'openai',
+      targetBaseUrl: 'https://discount.example.com/v1',
+      pricingConfig: { billingMode: 'actual', discountMultiplier: 0.5 },
+      models: ['deepseek/deepseek-v4.1-flash'],
+      auth: { header: 'authorization', value: 'sk-discount' },
+    });
+    await upsertModelMetadataOverride(CH_DISCOUNT, 'deepseek/deepseek-v4.1-flash', {
+      pricing: { input: 2, output: 4 },
+    });
+
+    const reqId = 'dp-inflight-1';
+    await saveConsoleRequest({
+      request_id: reqId,
+      created_at: Date.now(),
+      route_prefix: CH_DISCOUNT,
+      upstream_type: 'openai',
+      method: 'POST',
+      path: '/v1/chat/completions',
+      target_url: 'https://discount.example.com/v1/chat/completions',
+      request_model: 'deepseek/deepseek-v4.1-flash',
+      api_key_id: null,
+      api_key_name: null,
+      original_payload: '{}',
+      original_payload_truncated: false,
+      original_summary: null,
+      forwarded_payload: '{}',
+      forwarded_payload_truncated: false,
+      forwarded_summary: null,
+      original_headers: {},
+      forward_headers: {},
+      failover_from: null,
+      failover_chain: [],
+    });
+
+    // Mutate BOTH model override price AND channel billing mode/discount while request is in flight!
+    await upsertModelMetadataOverride(CH_DISCOUNT, 'deepseek/deepseek-v4.1-flash', {
+      pricing: { input: 20, output: 40 },
+    });
+    await updateProvider(CH_DISCOUNT, {
+      pricingConfig: { billingMode: 'list', discountMultiplier: 0.9 },
+    });
+
+    await saveConsoleResponse({
+      request_id: reqId,
+      response_status: 200,
+      response_status_text: 'OK',
+      response_payload: '{}',
+      response_payload_truncated: false,
+      response_usage: {
+        model: 'deepseek/deepseek-v4.1-flash',
+        stop_reason: 'stop',
+        input_tokens: 1_000_000,
+        output_tokens: 0,
+        total_tokens: 1_000_000,
+        cache_creation_input_tokens: 0,
+        cache_read_input_tokens: 0,
+        cached_input_tokens: 0,
+        reasoning_output_tokens: 0,
+        ephemeral_5m_input_tokens: 0,
+        ephemeral_1h_input_tokens: 0,
+      },
+      response_timing: {
+        response_body_bytes: 50,
+        first_chunk_at: Date.now(),
+        first_token_at: Date.now(),
+        completed_at: Date.now(),
+        has_streaming_content: false,
+      },
+    });
+
+    // Must reflect dispatch-time values: list=$2, actual=$1 (0.5x), billingMode='actual'
+    const [row] = await db.select({
+      costUsd: consoleRequests.costUsd,
+      listCostUsd: consoleRequests.listCostUsd,
+      actualCostUsd: consoleRequests.actualCostUsd,
+      costSnapshotJson: consoleRequests.costSnapshotJson,
+    }).from(consoleRequests).where(eq(consoleRequests.requestId, reqId)).limit(1);
+
+    expect(row?.costUsd).toBeCloseTo(1, 6);
+    expect(row?.listCostUsd).toBeCloseTo(2, 6);
+    expect(row?.actualCostUsd).toBeCloseTo(1, 6);
+    expect(row?.costSnapshotJson).toBeTruthy();
+
+    // Mutate price again AFTER completion — stats, list, and detail remain frozen!
+    await upsertModelMetadataOverride(CH_DISCOUNT, 'deepseek/deepseek-v4.1-flash', {
+      pricing: { input: 99, output: 199 },
+    });
+
+    const listRes = await listConsoleRequests(10, 0, { cost_mode: 'configured' });
+    const item = listRes.requests.find((r) => r.request_id === reqId);
+    expect(item?.response_usage.cost).toBeCloseTo(1, 6);
+    expect(item?.response_usage.cost_list).toBeCloseTo(2, 6);
+    expect(item?.response_usage.cost_actual).toBeCloseTo(1, 6);
+
+    const listStats = await getConsoleUsageStats({ cost_mode: 'list' });
+    expect(listStats.overview.total_cost).toBeCloseTo(2, 6);
+
+    const actualStats = await getConsoleUsageStats({ cost_mode: 'actual' });
+    expect(actualStats.overview.total_cost).toBeCloseTo(1, 6);
+
+    const detailCfg = await getConsoleRequest(reqId, { costMode: 'configured' });
+    expect(detailCfg?.record.response_usage.cost).toBeCloseTo(1, 6);
+  });
+
+  it('backfills legacy completed rows into persisted numeric columns and freezes them against later price edits', async () => {
+    await createProvider({
+      channelName: CH_OVERRIDE,
+      builtinProvider: null,
+      type: 'openai',
+      targetBaseUrl: 'https://override.example.com/v1',
+      pricingConfig: { billingMode: 'actual', discountMultiplier: 0.25 },
+      models: ['deepseek/deepseek-v4.1-flash'],
+      auth: { header: 'authorization', value: 'sk-override' },
+    });
+    await upsertModelMetadataOverride(CH_OVERRIDE, 'deepseek/deepseek-v4.1-flash', {
+      pricing: { input: 4, output: 8 },
+    });
+
+    const reqId = 'dp-backfill-1';
+    await db.insert(consoleRequests).values({
+      requestId: reqId,
+      createdAt: Date.now(),
+      routePrefix: CH_OVERRIDE,
+      upstreamType: 'openai',
+      method: 'POST',
+      path: '/v1/chat/completions',
+      targetUrl: 'https://override.example.com/v1/chat/completions',
+      requestModel: 'deepseek/deepseek-v4.1-flash',
+      responseStatus: 200,
+      inputTokens: 1_000_000,
+      outputTokens: 0,
+      totalTokens: 1_000_000,
+      costPricingJson: null,
+      costSnapshotJson: null,
+      costUsd: null,
+      listCostUsd: null,
+      actualCostUsd: null,
+    });
+
+    const result = await backfillMissingRequestCosts();
+    expect(result.updated).toBe(1);
+
+    // Calling again is idempotent
+    const secondRun = await backfillMissingRequestCosts();
+    expect(secondRun.updated).toBe(0);
+
+    const [row] = await db.select({
+      costUsd: consoleRequests.costUsd,
+      listCostUsd: consoleRequests.listCostUsd,
+      actualCostUsd: consoleRequests.actualCostUsd,
+    }).from(consoleRequests).where(eq(consoleRequests.requestId, reqId)).limit(1);
+
+    expect(row?.listCostUsd).toBeCloseTo(4, 6);
+    expect(row?.actualCostUsd).toBeCloseTo(1, 6);
+    expect(row?.costUsd).toBeCloseTo(1, 6);
+
+    // Change price dramatically — backfilled historical row MUST stay frozen!
+    await upsertModelMetadataOverride(CH_OVERRIDE, 'deepseek/deepseek-v4.1-flash', {
+      pricing: { input: 50, output: 100 },
+    });
+
+    const detailCfg = await getConsoleRequest(reqId, { costMode: 'configured' });
+    expect(detailCfg?.record.response_usage.cost).toBeCloseTo(1, 6);
+    expect(detailCfg?.record.response_usage.cost_list).toBeCloseTo(4, 6);
+    expect(detailCfg?.record.response_usage.cost_actual).toBeCloseTo(1, 6);
   });
 });

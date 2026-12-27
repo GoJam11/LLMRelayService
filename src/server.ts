@@ -15,6 +15,7 @@ import postgres from 'postgres';
 import { createCorsPreflightResponse, withCorsHeaders } from './cors';
 import { warmGatewayCorsSettings } from './gateway-cors';
 import { getRequestDetailStorageSettings } from './gateway-request-detail-storage';
+import { backfillMissingRequestCosts } from './console-store';
 
 const stubEnv = {
   LLM_STATUS: {
@@ -203,13 +204,32 @@ if (migrationStatus.state === 'success' || migrationStatus.state === 'skipped') 
   }, AUTO_MODEL_SYNC_INTERVAL_MS);
 }
 
-// 并行从 models.dev 刷新 catalog（不阻塞启动，DB 缓存过期时才需要）
-if (!dbCatalogFresh) {
-  fetchModelsDevData().then((result) => {
-    if (result) {
-      const now = Date.now();
-      saveCatalogToDb(result.contextMap, result.pricingMap, result.reasoningMap, now).catch(() => {});
-      console.log(`[catalog] Background refresh: ${result.contextMap.size} context + ${result.pricingMap.size} pricing + ${result.reasoningMap.size} reasoning entries saved`);
-    }
-  }).catch(() => {});
+// 并行从 models.dev 刷新 catalog（不阻塞启动，DB 缓存过期时才需要），并在就绪后回填历史请求成本快照。
+const runStartupCostBackfill = () => {
+  backfillMissingRequestCosts()
+    .then(({ updated }) => {
+      if (updated > 0) {
+        console.log(`[pricing] Backfilled persisted costs for ${updated} historical requests`);
+      }
+    })
+    .catch((error) => {
+      console.warn('[pricing] Historical cost backfill failed:', error instanceof Error ? error.message : error);
+    });
+};
+
+if (migrationStatus.state === 'success' || migrationStatus.state === 'skipped') {
+  if (!dbCatalogFresh) {
+    fetchModelsDevData()
+      .then((result) => {
+        if (result) {
+          const now = Date.now();
+          saveCatalogToDb(result.contextMap, result.pricingMap, result.reasoningMap, now).catch(() => {});
+          console.log(`[catalog] Background refresh: ${result.contextMap.size} context + ${result.pricingMap.size} pricing + ${result.reasoningMap.size} reasoning entries saved`);
+        }
+      })
+      .catch(() => {})
+      .finally(runStartupCostBackfill);
+  } else {
+    runStartupCostBackfill();
+  }
 }

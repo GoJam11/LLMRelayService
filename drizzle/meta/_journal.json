@@ -113,6 +113,13 @@
       "when": 1798384473930,
       "tag": "0015_dual_pricing_billing_modes",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1798385256346,
+      "tag": "0016_request_persisted_cost_columns",
+      "breakpoints": true
     }
   ]
 }

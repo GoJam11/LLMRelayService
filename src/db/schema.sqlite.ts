@@ -1,4 +1,4 @@
-import { index, integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
+import { index, integer, real, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
 
 // SQLite mirror of ./schema.pg.ts. Column names, defaults and indexes are kept
 // identical so the shared Drizzle query-builder code in the stores works against
@@ -51,6 +51,9 @@ export const consoleRequests = sqliteTable('console_requests', {
   quotaChargedMicrousd: integer('quota_charged_microusd', { mode: 'number' }).notNull().default(0),
   costPricingJson: text('cost_pricing_json'),
   costSnapshotJson: text('cost_snapshot_json'),
+  costUsd: real('cost_usd'),
+  listCostUsd: real('list_cost_usd'),
+  actualCostUsd: real('actual_cost_usd'),
   failoverFrom: text('failover_from'),
   failoverChainJson: text('failover_chain_json'),
   originalRoutePrefix: text('original_route_prefix'),

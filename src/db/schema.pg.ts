@@ -1,4 +1,4 @@
-import { bigint, index, integer, pgTable, serial, text, uniqueIndex } from 'drizzle-orm/pg-core';
+import { bigint, doublePrecision, index, integer, pgTable, serial, text, uniqueIndex } from 'drizzle-orm/pg-core';
 
 export const consoleRequests = pgTable('console_requests', {
   requestId: text('request_id').primaryKey(),
@@ -49,6 +49,11 @@ export const consoleRequests = pgTable('console_requests', {
   // Dual-track pricing snapshot frozen at response time (RequestCostSnapshot JSON):
   // list_cost (API 正价), actual_cost (渠道实际折扣价), billing_mode, actual_source, etc.
   costSnapshotJson: text('cost_snapshot_json'),
+  // Persisted numeric cost values (USD) frozen at request/response time so historical
+  // queries and aggregations read directly from the DB without depending on live pricing.
+  costUsd: doublePrecision('cost_usd'),
+  listCostUsd: doublePrecision('list_cost_usd'),
+  actualCostUsd: doublePrecision('actual_cost_usd'),
   failoverFrom: text('failover_from'),
   failoverChainJson: text('failover_chain_json'),
   originalRoutePrefix: text('original_route_prefix'),
