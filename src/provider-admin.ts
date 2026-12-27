@@ -5,7 +5,17 @@
  * 都要用这几件事，逻辑本身跟鉴权方式无关，所以抽在这里，两边路由只负责鉴权和
  * 响应包装。函数统一返回 { status, body }，由调用方决定怎么塞进各自的响应外壳。
  */
-import { ensureProviderConfigsLoaded, getChannelModels, getProviderConfig, type ModelInfo } from './config';
+import {
+  ensureProviderConfigsLoaded,
+  getChannelModels,
+  getProviderConfig,
+  getProviderEndpointForType,
+  getProviderEndpoints,
+  modelSupportsProtocol,
+  resolveAuthForEndpoint,
+  type ModelInfo,
+  type UpstreamType,
+} from './config';
 import { resolveBuiltinProviderForConfig } from './builtin-providers';
 import { fetchProviderQuota } from './provider-quota';
 import { ensureModelCatalogLoaded, lookupModelContext } from './model-catalog';
@@ -162,11 +172,13 @@ export async function listUpstreamModelsForChannel(channelName: string): Promise
   }
 
   try {
+    const endpoint = getProviderEndpointForType(provider, 'openai') ?? getProviderEndpoints(provider)[0]!;
+    const resolvedAuth = resolveAuthForEndpoint(provider, endpoint) ?? auth;
     const ids = await fetchUpstreamModelIds({
-      targetBaseUrl: provider.targetBaseUrl,
-      type: provider.type === 'anthropic' ? 'anthropic' : 'openai',
-      authHeader: auth.header,
-      authValue: auth.value,
+      targetBaseUrl: endpoint.targetBaseUrl,
+      type: endpoint.type,
+      authHeader: resolvedAuth.header,
+      authValue: resolvedAuth.value,
     });
     return { status: 200, body: { models: ids.map((id) => ({ id })) } };
   } catch (err) {
@@ -208,6 +220,7 @@ export async function previewUpstreamModels(input: UpstreamModelsPreviewInput): 
 export async function testProviderConnectivity(
   channelName: string,
   requestedModel?: string,
+  requestedType?: UpstreamType,
 ): Promise<AdminResult> {
   await ensureProviderConfigsLoaded();
 
@@ -218,19 +231,36 @@ export async function testProviderConnectivity(
     return { status: 404, body: { error: 'Provider 不存在' } };
   }
 
-  const auth = provider.auth;
-  if (!auth?.value) {
+  const rawAuth = provider.auth;
+  if (!rawAuth?.value) {
     console.log(`[ProviderTest] ${channelName}: 认证未配置`);
     return { status: 400, body: { error: '认证未配置' } };
   }
 
-  const testModel = requestedModel || provider.models?.[0]?.model;
+  const endpoints = getProviderEndpoints(provider);
+  let selectedEndpoint = requestedType ? getProviderEndpointForType(provider, requestedType) : null;
+  if (requestedType && !selectedEndpoint) {
+    return { status: 400, body: { error: `渠道 "${channelName}" 未配置 ${requestedType} 协议端点` } };
+  }
+  if (!selectedEndpoint) {
+    const matchedModelObj = requestedModel
+      ? provider.models?.find((m) => m.model === requestedModel)
+      : provider.models?.[0];
+    selectedEndpoint =
+      endpoints.find((ep) => !matchedModelObj || modelSupportsProtocol(matchedModelObj, ep.type)) ??
+      endpoints[0]!;
+  }
+  const auth = resolveAuthForEndpoint(provider, selectedEndpoint) ?? rawAuth;
+
+  const testModel = requestedModel
+    || provider.models?.find((m) => modelSupportsProtocol(m, selectedEndpoint!.type))?.model
+    || provider.models?.[0]?.model;
   if (!testModel) {
     console.log(`[ProviderTest] ${channelName}: 未配置模型`);
     return { status: 400, body: { error: '未配置模型' } };
   }
 
-  console.log(`[ProviderTest] ${channelName}: 开始测试 model=${testModel} url=${provider.targetBaseUrl}`);
+  console.log(`[ProviderTest] ${channelName}: 开始测试 protocol=${selectedEndpoint.type} model=${testModel} url=${selectedEndpoint.targetBaseUrl}`);
 
   const startTime = Date.now();
 
@@ -251,9 +281,9 @@ export async function testProviderConnectivity(
     // 路径拼接规则：
     // - OpenAI 类型：不补 /v1，用户必须在 targetBaseUrl 中包含 /v1
     // - Anthropic 类型：如果不包含 /v1 则补，这是行业惯例
-    const baseUrl = provider.targetBaseUrl.replace(/\/$/, '');
+    const baseUrl = selectedEndpoint.targetBaseUrl.replace(/\/$/, '');
 
-    if (provider.type === 'anthropic') {
+    if (selectedEndpoint.type === 'anthropic') {
       const v1Prefix = baseUrl.endsWith('/v1') ? '' : '/v1';
       testUrl = baseUrl + v1Prefix + '/messages';
       headers = {
@@ -299,7 +329,7 @@ export async function testProviderConnectivity(
       let content = '';
       let hasThinking = false;
       let stopReason = '';
-      if (provider.type === 'anthropic') {
+      if (selectedEndpoint.type === 'anthropic') {
         // 遍历所有 content 块，优先查找 text 类型，其次是 thinking
         const contents = data.content ?? [];
         console.log(`[ProviderTest] ${channelName}: content块数量=${contents.length}`);

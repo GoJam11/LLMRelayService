@@ -413,7 +413,7 @@ async function handleProxyRequest(c: any): Promise<Response> {
   // 检测 /openai/* 和 /anthropic/* 类型强制前缀
   const typeForced = parseTypeForcedPrefix(url.pathname);
   const lookupPathname = typeForced?.strippedPath ?? url.pathname;
-  const explicitRoute = resolveRoute(lookupPathname, upstreamSearch);
+  const explicitRoute = resolveRoute(lookupPathname, upstreamSearch, typeForced?.type);
   const modelRoutedInitialRoute = explicitRoute
     ? null
     : resolveRoutesByModel(lookupPathname, upstreamSearch, extractModelFromRequestBody(rawPayloadForLog) ?? '', typeForced?.type)[0] ?? null;

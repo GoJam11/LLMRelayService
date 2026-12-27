@@ -91,6 +91,7 @@ export const consoleProviders = pgTable('console_providers', {
   builtinProvider: text('builtin_provider'),
   type: text('type').notNull(),
   targetBaseUrl: text('target_base_url').notNull(),
+  endpointsJson: text('endpoints_json').notNull().default(''),
   systemPrompt: text('system_prompt'),
   modelsJson: text('models_json').notNull().default('[]'),
   priority: integer('priority').notNull().default(0),

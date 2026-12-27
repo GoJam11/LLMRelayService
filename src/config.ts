@@ -2,8 +2,10 @@ import { createConsoleProviderEntry, deleteConsoleProviderEntry, listConsoleProv
 import { listModelAliases } from './console-model-alias-store';
 import { fetchUpstreamModelIds } from './upstream-models';
 import {
+  getBuiltinEndpointForType,
+  getBuiltinProviderAliasInfo,
   getBuiltinProviderById,
-  isMatchingBuiltinBaseUrl,
+  isMatchingBuiltinEndpointUrl,
   matchBuiltinProvider,
   resolveBuiltinProviderForConfig,
   type ProviderChannelKind,
@@ -25,9 +27,17 @@ export interface RouteAuthConfig {
   value: string;
 }
 
+export interface ProviderProtocolEndpoint {
+  type: UpstreamType;
+  targetBaseUrl: string;
+  authHeader?: RouteAuthHeader;
+}
+
 export interface ModelConfig {
   model: string;
   context?: number;
+  /** 可选：限制该模型仅通过指定协议暴露（缺省则对渠道所有已启用协议均可用）。 */
+  protocols?: UpstreamType[];
   [key: string]: unknown;
 }
 
@@ -39,6 +49,8 @@ export interface VirtualRouteTarget {
 export interface ConfigEntry {
   type?: UpstreamType;
   targetBaseUrl: string;
+  /** 可选：多协议端点配置；缺省时由 `type` + `targetBaseUrl` 推导单端点。 */
+  endpoints?: ProviderProtocolEndpoint[];
   systemPrompt?: string;
   auth?: RouteAuthConfig;
   models?: ModelConfig[];
@@ -93,6 +105,7 @@ export interface ProviderInfo {
   channelName: string;
   type: UpstreamType;
   targetBaseUrl: string;
+  endpoints: ProviderProtocolEndpoint[];
   systemPrompt: string | null;
   priority: number;
   enabled: boolean;
@@ -120,6 +133,7 @@ export interface ProviderMutationInput {
   builtinProvider?: string | null;
   type?: UpstreamType;
   targetBaseUrl?: string;
+  endpoints?: ProviderProtocolEndpoint[] | null;
   systemPrompt?: string | null;
   models?: Array<string | ModelConfig> | null;
   priority?: number;
@@ -172,7 +186,100 @@ function normalizeLegacyModel(item: string | ModelConfig, index: number): ModelC
     normalized.context = Math.trunc(context);
   }
 
+  if ('protocols' in normalized && normalized.protocols != null) {
+    if (!Array.isArray(normalized.protocols)) {
+      throw new Error(`models[${index}].protocols 必须是数组`);
+    }
+    const deduped: UpstreamType[] = [];
+    for (const p of normalized.protocols) {
+      const protocol = normalizeProviderType(p);
+      if (!deduped.includes(protocol)) {
+        deduped.push(protocol);
+      }
+    }
+    if (deduped.length > 0) {
+      normalized.protocols = deduped;
+    } else {
+      delete normalized.protocols;
+    }
+  }
+
   return normalized;
+}
+
+export function getProviderEndpoints(entry: Pick<ConfigEntry, 'type' | 'targetBaseUrl' | 'endpoints' | 'auth'>): ProviderProtocolEndpoint[] {
+  if (entry.endpoints && entry.endpoints.length > 0) {
+    return entry.endpoints.map((ep) => ({
+      type: ep.type,
+      targetBaseUrl: ep.targetBaseUrl,
+      ...(ep.authHeader ? { authHeader: ep.authHeader } : {}),
+    }));
+  }
+  const fallbackType: UpstreamType = entry.type ?? 'openai';
+  return [
+    {
+      type: fallbackType,
+      targetBaseUrl: entry.targetBaseUrl,
+      ...(entry.auth?.header ? { authHeader: entry.auth.header } : {}),
+    },
+  ];
+}
+
+export function getProviderEndpointForType(
+  entry: Pick<ConfigEntry, 'type' | 'targetBaseUrl' | 'endpoints' | 'auth'>,
+  expectedType: UpstreamType,
+): ProviderProtocolEndpoint | null {
+  return getProviderEndpoints(entry).find((ep) => ep.type === expectedType) ?? null;
+}
+
+export function resolveAuthForEndpoint(
+  entry: Pick<ConfigEntry, 'auth'>,
+  endpoint: ProviderProtocolEndpoint,
+): RouteAuthConfig | undefined {
+  if (!entry.auth?.value) return undefined;
+  const header: RouteAuthHeader = endpoint.authHeader ?? entry.auth.header;
+  const raw = getEditableAuthValue(entry.auth);
+  if (!raw) return undefined;
+  return {
+    header,
+    value: normalizeAuthValueForStorage(raw, header),
+  };
+}
+
+export function modelSupportsProtocol(model: ModelConfig, protocol: UpstreamType): boolean {
+  if (!model.protocols || model.protocols.length === 0) return true;
+  return model.protocols.includes(protocol);
+}
+
+function normalizeEndpointsList(value: unknown): ProviderProtocolEndpoint[] {
+  if (!Array.isArray(value) || value.length === 0) {
+    throw new Error('endpoints 至少需要配置一个协议端点');
+  }
+  const seen = new Set<UpstreamType>();
+  const endpoints: ProviderProtocolEndpoint[] = [];
+  for (let i = 0; i < value.length; i += 1) {
+    const item = value[i];
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      throw new Error(`endpoints[${i}] 必须是对象`);
+    }
+    const record = item as Record<string, unknown>;
+    const type = normalizeProviderType(record.type);
+    if (seen.has(type)) {
+      throw new Error(`endpoints 中存在重复的协议类型: ${type}`);
+    }
+    seen.add(type);
+    const targetBaseUrl = normalizeTargetBaseUrl(record.targetBaseUrl);
+    const authHeader =
+      record.authHeader === undefined || record.authHeader === null || record.authHeader === ''
+        ? undefined
+        : normalizeAuthHeader(record.authHeader, type);
+    endpoints.push({
+      type,
+      targetBaseUrl,
+      ...(authHeader ? { authHeader } : {}),
+    });
+  }
+  return endpoints;
 }
 
 export function validateConfigEntries(entries: Record<string, RawConfigEntry>): Record<string, ConfigEntry> {
@@ -201,8 +308,14 @@ export function validateConfigEntries(entries: Record<string, RawConfigEntry>): 
       throw new Error(`Route "${channelName}" uses removed field "systemFile"; use "systemPrompt" instead.`);
     }
 
-    const type = normalizeProviderType(entry.type ?? 'openai');
-    const targetBaseUrl = normalizeTargetBaseUrl(entry.targetBaseUrl);
+    const endpoints = entry.endpoints && entry.endpoints.length > 0
+      ? normalizeEndpointsList(entry.endpoints)
+      : undefined;
+    const type = endpoints?.[0]?.type ?? normalizeProviderType(entry.type ?? 'openai');
+    const targetBaseUrl = endpoints?.[0]?.targetBaseUrl ?? normalizeTargetBaseUrl(entry.targetBaseUrl);
+    const effectiveEndpoints = endpoints ?? [{ type, targetBaseUrl }];
+    const hasOpenAi = effectiveEndpoints.some((ep) => ep.type === 'openai');
+    const hasAnthropic = effectiveEndpoints.some((ep) => ep.type === 'anthropic');
     const systemPrompt = normalizeOptionalString(entry.systemPrompt);
     const models = normalizeModels(entry.models);
     const priority = normalizePriority(entry.priority);
@@ -211,15 +324,22 @@ export function validateConfigEntries(entries: Record<string, RawConfigEntry>): 
     const extraFields = normalizeExtraFields(entry.extraFields);
     const providerUuid = normalizeOptionalString(entry.providerUuid);
     const builtinProvider = normalizeOptionalString(entry.builtinProvider);
-    const responsesMode = normalizeOpenAiResponsesMode(
-      entry.responsesMode ?? extraFields?.[RESPONSES_MODE_EXTRA_FIELD],
-      type,
+    const responsesMode = hasOpenAi
+      ? normalizeOpenAiResponsesMode(
+          entry.responsesMode ?? extraFields?.[RESPONSES_MODE_EXTRA_FIELD],
+          'openai',
+        )
+      : undefined;
+    const normalizedExtraFields = mergeResponsesModeIntoExtraFields(
+      extraFields,
+      responsesMode,
+      hasOpenAi ? 'openai' : 'anthropic',
     );
-    const normalizedExtraFields = mergeResponsesModeIntoExtraFields(extraFields, responsesMode, type);
 
     configs[channelName] = {
       type,
       targetBaseUrl,
+      ...(endpoints ? { endpoints } : {}),
       ...(systemPrompt ? { systemPrompt } : {}),
       ...(auth ? { auth } : {}),
       models,
@@ -231,7 +351,7 @@ export function validateConfigEntries(entries: Record<string, RawConfigEntry>): 
       ...(providerUuid ? { providerUuid } : {}),
       ...(builtinProvider ? { builtinProvider } : {}),
       ...(entry.autoSyncModels === true ? { autoSyncModels: true } : {}),
-      ...(type === 'anthropic' && entry.claudeCodeCompat === true ? { claudeCodeCompat: true } : {}),
+      ...(hasAnthropic && entry.claudeCodeCompat === true ? { claudeCodeCompat: true } : {}),
     };
   }
 
@@ -366,12 +486,16 @@ function findRoutesByModel(model: string, expectedType?: UpstreamType, options?:
     if (!options?.includeExplicitOnly && !isDirectRoutingEntry(entry)) {
       continue;
     }
-    // 如果指定了期望的 provider 类型，只匹配该类型
-    if (expectedType !== undefined && entry.type !== expectedType) {
+    // 如果指定了期望的 provider 类型，要求渠道包含该协议端点
+    if (expectedType !== undefined && !getProviderEndpointForType(entry, expectedType)) {
       continue;
     }
-    const modelIds = entry.models?.map(getModelId) ?? [];
-    if (modelIds.includes(model)) {
+    const matchedModel = (entry.models ?? []).find(
+      (candidate) =>
+        getModelId(candidate) === model &&
+        (expectedType === undefined || modelSupportsProtocol(candidate, expectedType)),
+    );
+    if (matchedModel) {
       matches.push({ channelName, entry });
     }
   }
@@ -383,7 +507,13 @@ function findRouteByModel(model: string, expectedType?: UpstreamType): { channel
   return findRoutesByModel(model, expectedType)[0] ?? null;
 }
 
-function buildRouteResult(channelName: string, entry: ConfigEntry, path: string, search: string): RouteResult {
+function buildRouteResult(
+  channelName: string,
+  entry: ConfigEntry,
+  path: string,
+  search: string,
+  preferredType?: UpstreamType,
+): RouteResult {
   // 路径拼接规则：
   // - OpenAI 端点：去掉请求路径中的 /v1，用户必须在 targetBaseUrl 中包含 /v1
   //   例如 targetBaseUrl=https://api.openai.com/v1，请求 /v1/chat/completions
@@ -391,8 +521,13 @@ function buildRouteResult(channelName: string, entry: ConfigEntry, path: string,
   // - Anthropic 端点：保留 /v1，用户填写的 targetBaseUrl 不需要包含 /v1
   //   例如 targetBaseUrl=https://api.anthropic.com，请求 /v1/messages
   //   最终 URL = https://api.anthropic.com/v1/messages
+  const endpoints = getProviderEndpoints(entry);
+  const inferredType = preferredType ?? inferExpectedProviderType(path) ?? undefined;
+  const endpoint =
+    (inferredType ? endpoints.find((ep) => ep.type === inferredType) : undefined) ??
+    endpoints[0]!;
   let normalizedPath = path;
-  const providerType = (entry.type ?? 'openai') as UpstreamType;
+  const providerType = endpoint.type;
   const pathStartsWithV1 = isModelRoutedPath(path);
 
   if (pathStartsWithV1 && providerType === 'openai') {
@@ -404,9 +539,9 @@ function buildRouteResult(channelName: string, entry: ConfigEntry, path: string,
   return {
     channelName,
     type: providerType,
-    targetUrl: entry.targetBaseUrl + normalizedPath + search,
+    targetUrl: endpoint.targetBaseUrl + normalizedPath + search,
     systemPrompt: entry.systemPrompt,
-    auth: entry.auth,
+    auth: resolveAuthForEndpoint(entry, endpoint),
     ...(entry.claudeCodeCompat === true ? { claudeCodeCompat: true } : {}),
     ...(providerType === 'openai'
       ? { responsesMode: getOpenAiResponsesMode(entry, providerType) }
@@ -417,10 +552,18 @@ function buildRouteResult(channelName: string, entry: ConfigEntry, path: string,
 function resolveExplicitTargetRoute(pathname: string, search: string, target: VirtualRouteTarget, expectedType: UpstreamType, options?: { requireListedModel?: boolean }): RouteResult | null {
   const resolvedChannelName = uuidToChannelName[target.provider] ?? target.provider;
   const entry = getConfigs()[resolvedChannelName];
-  if (!entry || entry.enabled === false || entry.type !== expectedType) return null;
-  if (options?.requireListedModel && !(entry.models ?? []).some((candidate) => getModelId(candidate) === target.model)) return null;
+  if (!entry || entry.enabled === false) return null;
+  if (!getProviderEndpointForType(entry, expectedType)) return null;
+  if (
+    options?.requireListedModel &&
+    !(entry.models ?? []).some(
+      (candidate) => getModelId(candidate) === target.model && modelSupportsProtocol(candidate, expectedType),
+    )
+  ) {
+    return null;
+  }
   return {
-    ...buildRouteResult(resolvedChannelName, entry, pathname, search),
+    ...buildRouteResult(resolvedChannelName, entry, pathname, search, expectedType),
     resolvedModel: target.model,
   };
 }
@@ -448,14 +591,18 @@ function buildProviderInfo(
   entry: ConfigEntry,
   includeAuthValue = false,
 ): ProviderInfo {
-  const providerType = entry.type ?? 'openai';
+  const endpoints = getProviderEndpoints(entry);
+  const providerType = endpoints[0]?.type ?? entry.type ?? 'openai';
+  const targetBaseUrl = endpoints[0]?.targetBaseUrl ?? entry.targetBaseUrl;
+  const hasOpenAi = endpoints.some((ep) => ep.type === 'openai');
   const extraFields = stripResponsesModeFromExtraFields(entry.extraFields);
-  const builtin = resolveBuiltinProviderForConfig(entry);
+  const builtin = resolveBuiltinProviderForConfig({ ...entry, endpoints });
 
   return {
     channelName,
     type: providerType,
-    targetBaseUrl: entry.targetBaseUrl,
+    targetBaseUrl,
+    endpoints,
     systemPrompt: entry.systemPrompt ?? null,
     priority: entry.priority ?? 0,
     routingVisibility: entry.routingVisibility ?? 'direct',
@@ -470,8 +617,8 @@ function buildProviderInfo(
             : {}),
         }
       : null,
-    ...(providerType === 'openai'
-      ? { responsesMode: getOpenAiResponsesMode(entry, providerType) }
+    ...(hasOpenAi
+      ? { responsesMode: getOpenAiResponsesMode(entry, 'openai') }
       : {}),
     extraFields: extraFields ?? null,
     providerUuid: entry.providerUuid ?? '',
@@ -668,57 +815,147 @@ function normalizeStaticAuthInput(value: unknown, type: UpstreamType, existingAu
 function buildNormalizedEntry(payload: ProviderMutationInput, existingEntry?: ConfigEntry): ConfigEntry {
   let explicitBuiltinSelection: 'builtin' | 'custom' | 'unspecified' = 'unspecified';
   let resolvedBuiltin: ReturnType<typeof getBuiltinProviderById> = null;
+  let requestedLegacyPreferredType: UpstreamType | null = null;
 
   if (payload.builtinProvider !== undefined) {
     if (payload.builtinProvider === null || payload.builtinProvider.trim() === '') {
       explicitBuiltinSelection = 'custom';
       resolvedBuiltin = null;
     } else {
-      const def = getBuiltinProviderById(payload.builtinProvider);
-      if (!def) {
+      const aliasInfo = getBuiltinProviderAliasInfo(payload.builtinProvider);
+      if (!aliasInfo) {
         throw new Error(`未知的内置渠道类型: "${payload.builtinProvider}"`);
       }
       explicitBuiltinSelection = 'builtin';
-      resolvedBuiltin = def;
+      resolvedBuiltin = aliasInfo.def;
+      requestedLegacyPreferredType = aliasInfo.isLegacyAlias ? aliasInfo.preferredType : null;
     }
   } else if (existingEntry) {
-    resolvedBuiltin = resolveBuiltinProviderForConfig(existingEntry);
+    resolvedBuiltin = resolveBuiltinProviderForConfig({
+      ...existingEntry,
+      endpoints: getProviderEndpoints(existingEntry),
+    });
   }
 
-  let type: UpstreamType;
-  let targetBaseUrl: string;
+  let endpoints: ProviderProtocolEndpoint[];
 
   if (resolvedBuiltin) {
-    if (payload.type !== undefined) {
-      const requestedType = normalizeProviderType(payload.type);
-      if (requestedType !== resolvedBuiltin.type) {
-        throw new Error(`内置渠道 "${resolvedBuiltin.label}" 的协议类型固定为 ${resolvedBuiltin.type}，如需修改请切换为自定义渠道`);
+    if (payload.endpoints !== undefined && payload.endpoints !== null) {
+      const requestedEndpoints = normalizeEndpointsList(payload.endpoints);
+      endpoints = requestedEndpoints.map((ep) => {
+        const builtinEp = getBuiltinEndpointForType(resolvedBuiltin!, ep.type);
+        if (!builtinEp) {
+          throw new Error(`内置渠道 "${resolvedBuiltin!.label}" 不支持 ${ep.type} 协议，如需自定义请切换为自定义渠道`);
+        }
+        if (!isMatchingBuiltinEndpointUrl(builtinEp, ep.targetBaseUrl)) {
+          throw new Error(`内置渠道 "${resolvedBuiltin!.label}" 的 ${ep.type} 目标地址已锁定为 ${builtinEp.baseUrl}，如需修改请切换为自定义渠道`);
+        }
+        return {
+          type: builtinEp.type,
+          targetBaseUrl: builtinEp.baseUrl,
+          authHeader: ep.authHeader ?? builtinEp.defaultAuthHeader,
+        };
+      });
+    } else if (payload.type !== undefined || payload.targetBaseUrl !== undefined) {
+      const requestedType = payload.type !== undefined
+        ? normalizeProviderType(payload.type)
+        : (requestedLegacyPreferredType ?? existingEntry?.type ?? resolvedBuiltin.type);
+      const builtinEp = getBuiltinEndpointForType(resolvedBuiltin, requestedType);
+      if (!builtinEp) {
+        throw new Error(`内置渠道 "${resolvedBuiltin.label}" 不支持 ${requestedType} 协议，如需修改请切换为自定义渠道`);
       }
-    }
-    if (payload.targetBaseUrl !== undefined) {
-      const requestedUrl = normalizeTargetBaseUrl(payload.targetBaseUrl);
-      if (!isMatchingBuiltinBaseUrl(resolvedBuiltin, requestedUrl)) {
-        throw new Error(`内置渠道 "${resolvedBuiltin.label}" 的目标地址已锁定为 ${resolvedBuiltin.baseUrl}，如需修改请切换为自定义渠道`);
+      if (payload.targetBaseUrl !== undefined) {
+        const requestedUrl = normalizeTargetBaseUrl(payload.targetBaseUrl);
+        if (!isMatchingBuiltinEndpointUrl(builtinEp, requestedUrl)) {
+          throw new Error(`内置渠道 "${resolvedBuiltin.label}" 的目标地址已锁定为 ${builtinEp.baseUrl}，如需修改请切换为自定义渠道`);
+        }
       }
+      endpoints = [
+        {
+          type: builtinEp.type,
+          targetBaseUrl: builtinEp.baseUrl,
+          authHeader: builtinEp.defaultAuthHeader,
+        },
+      ];
+    } else if (existingEntry) {
+      const existingEps = getProviderEndpoints(existingEntry);
+      const allMatchBuiltin = existingEps.every((ep) => {
+        const builtinEp = getBuiltinEndpointForType(resolvedBuiltin!, ep.type);
+        return builtinEp != null && isMatchingBuiltinEndpointUrl(builtinEp, ep.targetBaseUrl);
+      });
+      if (allMatchBuiltin && existingEps.length > 0) {
+        endpoints = existingEps.map((ep) => {
+          const builtinEp = getBuiltinEndpointForType(resolvedBuiltin!, ep.type)!;
+          return {
+            type: builtinEp.type,
+            targetBaseUrl: builtinEp.baseUrl,
+            authHeader: ep.authHeader ?? builtinEp.defaultAuthHeader,
+          };
+        });
+      } else {
+        endpoints = resolvedBuiltin.endpoints.map((ep) => ({
+          type: ep.type,
+          targetBaseUrl: ep.baseUrl,
+          authHeader: ep.defaultAuthHeader,
+        }));
+      }
+    } else if (requestedLegacyPreferredType) {
+      const builtinEp = getBuiltinEndpointForType(resolvedBuiltin, requestedLegacyPreferredType) ?? resolvedBuiltin.endpoints[0]!;
+      endpoints = [
+        {
+          type: builtinEp.type,
+          targetBaseUrl: builtinEp.baseUrl,
+          authHeader: builtinEp.defaultAuthHeader,
+        },
+      ];
+    } else {
+      endpoints = resolvedBuiltin.endpoints.map((ep) => ({
+        type: ep.type,
+        targetBaseUrl: ep.baseUrl,
+        authHeader: ep.defaultAuthHeader,
+      }));
     }
-    type = resolvedBuiltin.type;
-    targetBaseUrl = resolvedBuiltin.baseUrl;
+  } else if (payload.endpoints !== undefined && payload.endpoints !== null) {
+    endpoints = normalizeEndpointsList(payload.endpoints);
   } else {
-    type = payload.type === undefined
-      ? (existingEntry?.type ?? 'openai')
-      : normalizeProviderType(payload.type);
-    targetBaseUrl = payload.targetBaseUrl === undefined
-      ? normalizeTargetBaseUrl(existingEntry?.targetBaseUrl)
-      : normalizeTargetBaseUrl(payload.targetBaseUrl);
+    const existingEps = existingEntry ? getProviderEndpoints(existingEntry) : [];
+    if (
+      existingEntry &&
+      existingEps.length > 1 &&
+      payload.type === undefined &&
+      payload.targetBaseUrl === undefined
+    ) {
+      endpoints = existingEps;
+    } else {
+      const singleType = payload.type === undefined
+        ? (existingEntry?.type ?? 'openai')
+        : normalizeProviderType(payload.type);
+      const singleBaseUrl = payload.targetBaseUrl === undefined
+        ? normalizeTargetBaseUrl(existingEntry?.targetBaseUrl)
+        : normalizeTargetBaseUrl(payload.targetBaseUrl);
+      endpoints = [{ type: singleType, targetBaseUrl: singleBaseUrl }];
 
-    if (explicitBuiltinSelection === 'unspecified' && !existingEntry) {
-      resolvedBuiltin = matchBuiltinProvider(type, targetBaseUrl);
-      if (resolvedBuiltin) {
-        type = resolvedBuiltin.type;
-        targetBaseUrl = resolvedBuiltin.baseUrl;
+      if (explicitBuiltinSelection === 'unspecified' && !existingEntry) {
+        const matched = matchBuiltinProvider(singleType, singleBaseUrl);
+        if (matched) {
+          resolvedBuiltin = matched;
+          const builtinEp = getBuiltinEndpointForType(matched, singleType) ?? matched.endpoints[0]!;
+          endpoints = [
+            {
+              type: builtinEp.type,
+              targetBaseUrl: builtinEp.baseUrl,
+              authHeader: builtinEp.defaultAuthHeader,
+            },
+          ];
+        }
       }
     }
   }
+
+  const type = endpoints[0]!.type;
+  const targetBaseUrl = endpoints[0]!.targetBaseUrl;
+  const hasOpenAi = endpoints.some((ep) => ep.type === 'openai');
+  const hasAnthropic = endpoints.some((ep) => ep.type === 'anthropic');
 
   const systemPrompt = payload.systemPrompt === undefined
     ? existingEntry?.systemPrompt
@@ -736,18 +973,24 @@ function buildNormalizedEntry(payload: ProviderMutationInput, existingEntry?: Co
   const rawExtraFields = payload.extraFields === undefined
     ? existingEntry?.extraFields
     : normalizeExtraFields(payload.extraFields);
-  const responsesMode = normalizeOpenAiResponsesMode(
-    payload.responsesMode === undefined
-      ? (existingEntry?.responsesMode ?? existingEntry?.extraFields?.[RESPONSES_MODE_EXTRA_FIELD])
-      : payload.responsesMode,
-    type,
+  const responsesMode = hasOpenAi
+    ? normalizeOpenAiResponsesMode(
+        payload.responsesMode === undefined
+          ? (existingEntry?.responsesMode ?? existingEntry?.extraFields?.[RESPONSES_MODE_EXTRA_FIELD])
+          : payload.responsesMode,
+        'openai',
+      )
+    : undefined;
+  const extraFields = mergeResponsesModeIntoExtraFields(
+    rawExtraFields,
+    responsesMode,
+    hasOpenAi ? 'openai' : 'anthropic',
   );
-  const extraFields = mergeResponsesModeIntoExtraFields(rawExtraFields, responsesMode, type);
   const autoSyncModels = payload.autoSyncModels === undefined
     ? (existingEntry?.autoSyncModels ?? false)
     : payload.autoSyncModels === true;
-  // Claude Code 伪装只对 anthropic 渠道有意义，切成 openai 时自动丢弃。
-  const claudeCodeCompat = type === 'anthropic' && (payload.claudeCodeCompat === undefined
+  // Claude Code 伪装对支持 anthropic 协议的渠道生效，不再支持 anthropic 时自动丢弃。
+  const claudeCodeCompat = hasAnthropic && (payload.claudeCodeCompat === undefined
     ? (existingEntry?.claudeCodeCompat ?? false)
     : payload.claudeCodeCompat === true);
   // 启用状态由独立的 toggle 接口维护，编辑保存不带 enabled 时必须沿用原值，
@@ -759,6 +1002,7 @@ function buildNormalizedEntry(payload: ProviderMutationInput, existingEntry?: Co
   const normalized: ConfigEntry = {
     type,
     targetBaseUrl,
+    endpoints,
     models,
     priority,
     routingVisibility,
@@ -828,11 +1072,17 @@ export interface ModelInfo {
   reasoningLevels?: string[];
 }
 
-export function resolveRoute(pathname: string, search: string): RouteResult | null {
+export function resolveRoute(pathname: string, search: string, forcedType?: UpstreamType): RouteResult | null {
   const parsed = parseExplicitRoutePath(pathname);
   if (!parsed) return null;
 
-  return buildRouteResult(parsed.channelName, getConfigs()[parsed.channelName]!, parsed.path, search);
+  return buildRouteResult(
+    parsed.channelName,
+    getConfigs()[parsed.channelName]!,
+    parsed.path,
+    search,
+    forcedType ?? inferExpectedProviderType(parsed.path) ?? undefined,
+  );
 }
 
 export function resolveRouteByModel(pathname: string, search: string, model: string, forcedType?: UpstreamType): RouteResult | null {
@@ -845,7 +1095,9 @@ export function resolveRoutesForModelFallback(pathname: string, search: string, 
   const expectedType = forcedType ?? inferExpectedProviderType(pathname);
   if (!expectedType) return [];
 
-  return findRoutesByModel(model, expectedType).map((matched) => buildRouteResult(matched.channelName, matched.entry, pathname, search));
+  return findRoutesByModel(model, expectedType).map((matched) =>
+    buildRouteResult(matched.channelName, matched.entry, pathname, search, expectedType),
+  );
 }
 
 export function resolveRoutesForAnyModelFallback(pathname: string, search: string, forcedType?: UpstreamType): RouteResult[] {
@@ -866,10 +1118,11 @@ export function resolveRoutesForAnyModelFallback(pathname: string, search: strin
   for (const [channelName, entry] of sortedConfigs) {
     if (entry.enabled === false) continue;
     if (!isDirectRoutingEntry(entry)) continue;
-    if (entry.type !== expectedType) continue;
+    if (!getProviderEndpointForType(entry, expectedType)) continue;
     for (const model of entry.models ?? []) {
+      if (!modelSupportsProtocol(model, expectedType)) continue;
       routes.push({
-        ...buildRouteResult(channelName, entry, pathname, search),
+        ...buildRouteResult(channelName, entry, pathname, search, expectedType),
         resolvedModel: getModelId(model),
       });
     }
@@ -898,8 +1151,8 @@ function resolveChannelModelFallbackRoute(pathname: string, search: string, fall
 
   const channelName = uuidToChannelName[channelNameOrUuid] ?? channelNameOrUuid;
   const entry = getConfigs()[channelName];
-  if (!entry || entry.enabled === false || entry.type !== expectedType) return null;
-  if (!(entry.models ?? []).some((candidate) => getModelId(candidate) === model)) return null;
+  if (!entry || entry.enabled === false || !getProviderEndpointForType(entry, expectedType)) return null;
+  if (!(entry.models ?? []).some((candidate) => getModelId(candidate) === model && modelSupportsProtocol(candidate, expectedType))) return null;
   return resolveExplicitTargetRoute(pathname, search, { provider: channelName, model }, expectedType);
 }
 
@@ -945,7 +1198,9 @@ export function resolveRoutesByModel(pathname: string, search: string, model: st
       .filter((route): route is RouteResult => route !== null));
   }
 
-  return findRoutesByModel(model, expectedType).map((matched) => buildRouteResult(matched.channelName, matched.entry, pathname, search));
+  return findRoutesByModel(model, expectedType).map((matched) =>
+    buildRouteResult(matched.channelName, matched.entry, pathname, search, expectedType),
+  );
 }
 
 export function getModels(): ModelInfo[] {
@@ -961,20 +1216,23 @@ export function getModels(): ModelInfo[] {
   for (const [channelName, entry] of sortedConfigs) {
     if (entry.enabled === false) continue;
     if (!isDirectRoutingEntry(entry)) continue;
-    const routeType = entry.type ?? 'openai';
-    for (const model of entry.models ?? []) {
-      const modelId = getModelId(model);
-      const dedupeKey = `${modelId}:${routeType}`;
-      if (seenModelKeys.has(dedupeKey)) continue;
-      seenModelKeys.add(dedupeKey);
-      models.push({
-        id: modelId,
-        channelName,
-        type: routeType,
-        context: model.context,
-        reasoning: typeof model.reasoning === 'boolean' ? model.reasoning : undefined,
-        reasoningLevels: Array.isArray(model.reasoning_levels) ? (model.reasoning_levels as string[]) : undefined,
-      });
+    for (const endpoint of getProviderEndpoints(entry)) {
+      const routeType = endpoint.type;
+      for (const model of entry.models ?? []) {
+        if (!modelSupportsProtocol(model, routeType)) continue;
+        const modelId = getModelId(model);
+        const dedupeKey = `${modelId}:${routeType}`;
+        if (seenModelKeys.has(dedupeKey)) continue;
+        seenModelKeys.add(dedupeKey);
+        models.push({
+          id: modelId,
+          channelName,
+          type: routeType,
+          context: model.context,
+          reasoning: typeof model.reasoning === 'boolean' ? model.reasoning : undefined,
+          reasoningLevels: Array.isArray(model.reasoning_levels) ? (model.reasoning_levels as string[]) : undefined,
+        });
+      }
     }
   }
 
@@ -990,18 +1248,21 @@ export function getModels(): ModelInfo[] {
       })
       .find((item): item is { entry: ConfigEntry; matchedModel: ModelConfig | undefined } => item !== null);
     if (!firstRoute) continue;
-    const routeType = firstRoute.entry.type ?? 'openai';
-    const dedupeKey = `${alias}:${routeType}`;
-    if (seenModelKeys.has(dedupeKey)) continue;
-    seenModelKeys.add(dedupeKey);
-    models.push({
-      id: alias,
-      channelName: 'virtual-route',
-      type: routeType,
-      context: firstRoute.matchedModel?.context,
-      reasoning: typeof firstRoute.matchedModel?.reasoning === 'boolean' ? firstRoute.matchedModel.reasoning : undefined,
-      reasoningLevels: Array.isArray(firstRoute.matchedModel?.reasoning_levels) ? (firstRoute.matchedModel.reasoning_levels as string[]) : undefined,
-    });
+    for (const endpoint of getProviderEndpoints(firstRoute.entry)) {
+      const routeType = endpoint.type;
+      if (firstRoute.matchedModel && !modelSupportsProtocol(firstRoute.matchedModel, routeType)) continue;
+      const dedupeKey = `${alias}:${routeType}`;
+      if (seenModelKeys.has(dedupeKey)) continue;
+      seenModelKeys.add(dedupeKey);
+      models.push({
+        id: alias,
+        channelName: 'virtual-route',
+        type: routeType,
+        context: firstRoute.matchedModel?.context,
+        reasoning: typeof firstRoute.matchedModel?.reasoning === 'boolean' ? firstRoute.matchedModel.reasoning : undefined,
+        reasoningLevels: Array.isArray(firstRoute.matchedModel?.reasoning_levels) ? (firstRoute.matchedModel.reasoning_levels as string[]) : undefined,
+      });
+    }
   }
   return models;
 }
@@ -1017,16 +1278,19 @@ export function getChannelModels(): ModelInfo[] {
 
   for (const [channelName, entry] of sortedConfigs) {
     if (entry.enabled === false) continue;
-    const routeType = entry.type ?? 'openai';
-    for (const model of entry.models ?? []) {
-      models.push({
-        id: getModelId(model),
-        channelName,
-        type: routeType,
-        context: model.context,
-        reasoning: typeof model.reasoning === 'boolean' ? model.reasoning : undefined,
-        reasoningLevels: Array.isArray(model.reasoning_levels) ? (model.reasoning_levels as string[]) : undefined,
-      });
+    for (const endpoint of getProviderEndpoints(entry)) {
+      const routeType = endpoint.type;
+      for (const model of entry.models ?? []) {
+        if (!modelSupportsProtocol(model, routeType)) continue;
+        models.push({
+          id: getModelId(model),
+          channelName,
+          type: routeType,
+          context: model.context,
+          reasoning: typeof model.reasoning === 'boolean' ? model.reasoning : undefined,
+          reasoningLevels: Array.isArray(model.reasoning_levels) ? (model.reasoning_levels as string[]) : undefined,
+        });
+      }
     }
   }
   return models;
@@ -1084,9 +1348,10 @@ export async function updateProvider(channelName: string, input: ProviderMutatio
   // 「自动同步」被开启时（新开启，或已开启且改动了地址/认证）立即拉取上游模型，
   // 失败则整体报错、不落库；成功则用上游列表覆盖模型列表。
   const autoSyncJustEnabled = entry.autoSyncModels === true && existingEntry.autoSyncModels !== true;
-  const connectionChanged = entry.targetBaseUrl !== existingEntry.targetBaseUrl
-    || entry.type !== existingEntry.type
-    || entry.auth?.value !== existingEntry.auth?.value;
+  const connectionChanged =
+    JSON.stringify(getProviderEndpoints(entry)) !== JSON.stringify(getProviderEndpoints(existingEntry))
+    || entry.auth?.value !== existingEntry.auth?.value
+    || entry.auth?.header !== existingEntry.auth?.header;
   if (entry.autoSyncModels && (autoSyncJustEnabled || connectionChanged)) {
     await syncEntryModelsFromUpstream(entry);
   }
@@ -1166,11 +1431,13 @@ async function syncEntryModelsFromUpstream(entry: ConfigEntry): Promise<void> {
   if (!entry.auth?.value) {
     throw new Error('开启「自动同步上游模型」需要先配置认证信息（Credential）');
   }
+  const endpoint = getProviderEndpointForType(entry, 'openai') ?? getProviderEndpoints(entry)[0]!;
+  const auth = resolveAuthForEndpoint(entry, endpoint)!;
   const ids = await fetchUpstreamModelIds({
-    targetBaseUrl: entry.targetBaseUrl,
-    type: entry.type ?? 'openai',
-    authHeader: entry.auth.header,
-    authValue: entry.auth.value,
+    targetBaseUrl: endpoint.targetBaseUrl,
+    type: endpoint.type,
+    authHeader: auth.header,
+    authValue: auth.value,
   });
   if (ids.length === 0) {
     throw new Error('上游未返回任何模型，无法开启自动同步');
@@ -1196,11 +1463,13 @@ export async function runAutoModelSync(): Promise<{ synced: number; failed: numb
       continue;
     }
     try {
+      const endpoint = getProviderEndpointForType(entry, 'openai') ?? getProviderEndpoints(entry)[0]!;
+      const auth = resolveAuthForEndpoint(entry, endpoint)!;
       const ids = await fetchUpstreamModelIds({
-        targetBaseUrl: entry.targetBaseUrl,
-        type: entry.type ?? 'openai',
-        authHeader: entry.auth.header,
-        authValue: entry.auth.value,
+        targetBaseUrl: endpoint.targetBaseUrl,
+        type: endpoint.type,
+        authHeader: auth.header,
+        authValue: auth.value,
       });
       if (ids.length === 0) {
         // 上游返回空列表时不清空既有模型，避免误伤

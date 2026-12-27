@@ -139,6 +139,11 @@ export function ProviderQuotaPanel({
               {builtinProviderLabel}
             </span>
           ) : null}
+          {data?.planName ? (
+            <span className="border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] font-semibold text-foreground">
+              {data.planName}
+            </span>
+          ) : null}
           <div className="ml-auto flex items-center gap-2">
             {data ? (
               <span className="font-mono text-[11px] text-muted-foreground">
@@ -177,7 +182,7 @@ export function ProviderQuotaPanel({
         ) : data ? (
           <div className="flex flex-col gap-3">
             {data.windows.length > 0 ? (
-              <div className="grid gap-3 sm:grid-cols-2">
+              <div className={cn("grid gap-3", data.windows.length >= 3 ? "sm:grid-cols-3" : "sm:grid-cols-2")}>
                 {data.windows.map((w) => {
                   const pct = w.remainingPercent ?? 0
                   const barColor = getBarColor(w)
@@ -228,7 +233,9 @@ export function ProviderQuotaPanel({
                           </TooltipContent>
                         </Tooltip>
                         <span className="font-mono text-[11px] text-muted-foreground">
-                          {t("providers.quotaUsed")} {w.used != null ? formatQuotaAmount(w.used, data.currency) : "--"} / {w.limit != null ? formatQuotaAmount(w.limit, data.currency) : "--"}
+                          {w.limit != null
+                            ? `${t("providers.quotaUsed")} ${w.used != null ? formatQuotaAmount(w.used, data.currency) : "--"} / ${formatQuotaAmount(w.limit, data.currency)}`
+                            : t("providers.quotaRemaining")}
                         </span>
                       </div>
 
@@ -356,22 +363,26 @@ export function ProviderQuotaPanel({
                     </TooltipContent>
                   </Tooltip>
                 </div>
-                <span className="text-border">|</span>
-                <div className="flex items-center gap-2">
-                  <span className="text-muted-foreground">{t("providers.quotaTotalUsed")}</span>
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <span className="cursor-help font-mono font-semibold text-foreground">
-                        {data.totalUsed != null ? formatQuotaAmount(data.totalUsed, data.currency) : "--"}
-                      </span>
-                    </TooltipTrigger>
-                    <TooltipContent>
-                      <span className="font-mono text-xs">
-                        {data.totalUsed != null ? formatQuotaAmountDetailed(data.totalUsed, data.currency) : "--"}
-                      </span>
-                    </TooltipContent>
-                  </Tooltip>
-                </div>
+                {(data.totalUsed != null || data.balance == null) ? (
+                  <>
+                    <span className="text-border">|</span>
+                    <div className="flex items-center gap-2">
+                      <span className="text-muted-foreground">{t("providers.quotaTotalUsed")}</span>
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <span className="cursor-help font-mono font-semibold text-foreground">
+                            {data.totalUsed != null ? formatQuotaAmount(data.totalUsed, data.currency) : "--"}
+                          </span>
+                        </TooltipTrigger>
+                        <TooltipContent>
+                          <span className="font-mono text-xs">
+                            {data.totalUsed != null ? formatQuotaAmountDetailed(data.totalUsed, data.currency) : "--"}
+                          </span>
+                        </TooltipContent>
+                      </Tooltip>
+                    </div>
+                  </>
+                ) : null}
               </div>
             ) : null}
           </div>
@@ -407,11 +418,17 @@ export function ProviderInlineQuotaStrip({
   if (!state.data) return null
 
   const w5h = state.data.windows.find((w) => w.period === "5h")
+  const wWeekly = state.data.windows.find((w) => w.period === "weekly")
   const wMonthly = state.data.windows.find((w) => w.period === "monthly")
 
   return (
     <div className="mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1 border border-border bg-muted/40 px-2 py-1 font-mono text-[10.5px]">
       <Gauge className="h-3 w-3 shrink-0 text-lrs-success" />
+      {state.data.planName ? (
+        <span className="border border-border bg-background px-1 text-[9.5px] font-semibold text-foreground">
+          {state.data.planName}
+        </span>
+      ) : null}
       {w5h ? (
         <span
           className={cn(
@@ -424,6 +441,20 @@ export function ProviderInlineQuotaStrip({
         >
           {t("providers.quotaInline5h")} {w5h.remaining != null ? formatQuotaAmount(w5h.remaining, state.data.currency) : "--"}
           {w5h.limit != null ? `/${formatQuotaAmount(w5h.limit, state.data.currency)}` : ""}
+        </span>
+      ) : null}
+      {wWeekly ? (
+        <span
+          className={cn(
+            wWeekly.status === "exhausted"
+              ? "font-semibold text-destructive"
+              : wWeekly.remainingPercent != null && wWeekly.remainingPercent <= 20
+                ? "font-semibold text-[var(--lrs-warn)]"
+                : "text-foreground",
+          )}
+        >
+          {t("providers.quotaInlineWeekly")} {wWeekly.remaining != null ? formatQuotaAmount(wWeekly.remaining, state.data.currency) : "--"}
+          {wWeekly.limit != null ? `/${formatQuotaAmount(wWeekly.limit, state.data.currency)}` : ""}
         </span>
       ) : null}
       {wMonthly ? (
@@ -440,7 +471,7 @@ export function ProviderInlineQuotaStrip({
           {wMonthly.limit != null ? `/${formatQuotaAmount(wMonthly.limit, state.data.currency)}` : ""}
         </span>
       ) : null}
-      {!w5h && !wMonthly && state.data.balanceBreakdown && state.data.balanceBreakdown.length > 0 ? (
+      {!w5h && !wWeekly && !wMonthly && state.data.balanceBreakdown && state.data.balanceBreakdown.length > 0 ? (
         <span
           className={cn(
             state.data.isAvailable === false || (state.data.balance ?? 0) <= 0
@@ -454,7 +485,7 @@ export function ProviderInlineQuotaStrip({
             .join(" · ")}
           {state.data.isAvailable === false ? ` (${t("providers.quotaStatusUnavailable")})` : ""}
         </span>
-      ) : !w5h && !wMonthly && state.data.balance != null ? (
+      ) : !w5h && !wWeekly && !wMonthly && state.data.balance != null ? (
         <span className="text-foreground">
           {t("providers.quotaInlineBalance")} {formatQuotaAmount(state.data.balance, state.data.currency)}
         </span>

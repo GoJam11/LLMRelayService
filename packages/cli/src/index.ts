@@ -405,7 +405,9 @@ export async function runCli(
             res.data.map((b) => [
               b.id,
               b.label,
-              b.type,
+              Array.isArray(b.endpoints) && b.endpoints.length > 0
+                ? b.endpoints.map((ep: any) => ep.type).join('+')
+                : b.type,
               b.capabilities?.quota ? 'yes' : 'no',
               b.baseUrl,
             ]),
@@ -423,7 +425,9 @@ export async function runCli(
             res.data.map((p) => [
               p.channelName,
               p.builtinProvider ? `builtin:${p.builtinProvider}` : 'custom',
-              p.type,
+              Array.isArray(p.endpoints) && p.endpoints.length > 0
+                ? p.endpoints.map((ep: any) => ep.type).join('+')
+                : p.type,
               p.enabled ? 'yes' : 'no',
               p.priority,
               p.healthStatus ?? '-',
@@ -459,10 +463,13 @@ export async function runCli(
           ['Channel', `${q.channelName} (${q.builtinProviderLabel})`],
           ['Balance', formatQuotaMoney(q.balance, q.currency)],
         ];
+        if (q.planName) {
+          summaryRows.push(['Plan', q.planName]);
+        }
         if (typeof q.isAvailable === 'boolean') {
           summaryRows.push(['Available', q.isAvailable ? 'yes' : 'no']);
         }
-        if (breakdown.length === 0 || q.totalUsed != null) {
+        if (q.totalUsed != null || (breakdown.length === 0 && !q.planName)) {
           summaryRows.push(['Total Used', formatQuotaMoney(q.totalUsed, q.currency)]);
         }
         summaryRows.push(['Fetched', formatTimestamp(q.fetchedAt)]);

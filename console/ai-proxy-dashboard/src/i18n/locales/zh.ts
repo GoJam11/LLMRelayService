@@ -675,8 +675,13 @@ export default {
     quotaNoWindows: "当前账户暂无周期性配额（按量计费账户仅展示余额与累计消耗）",
     quotaNoAuthHint: "请先配置并保存凭证后再查看剩余额度。",
     quotaInline5h: "5h",
+    quotaInlineWeekly: "周",
     quotaInlineMonthly: "月度",
     quotaInlineBalance: "余额",
+    quotaPlanLabel: "订阅计划",
+    protocolsEndpointsLabel: "协议与端点",
+    protocolsEndpointsHint: "单个渠道可同时启用多种协议，各协议可配置独立地址/端口与认证头，共享同一凭证与额度。",
+    protocolEnableHint: "至少保留一个协议",
   },
 
   // ── Routes Page ──

@@ -14,10 +14,19 @@ export interface BuiltinProviderCapabilities {
   quota: boolean;
 }
 
+export interface BuiltinProviderEndpoint {
+  type: BuiltinProviderUpstreamType;
+  baseUrl: string;
+  matchBaseUrls?: readonly string[];
+  defaultAuthHeader: BuiltinProviderAuthHeader;
+}
+
 export interface BuiltinProviderDefinition {
   id: string;
   label: string;
+  /** Primary protocol (mirrors `endpoints[0].type` for backwards compatibility). */
   type: BuiltinProviderUpstreamType;
+  /** Primary base URL (mirrors `endpoints[0].baseUrl` for backwards compatibility). */
   baseUrl: string;
   matchBaseUrls?: readonly string[];
   suggestedName: string;
@@ -27,6 +36,7 @@ export interface BuiltinProviderDefinition {
   iconBg: string;
   iconFg: string;
   capabilities: BuiltinProviderCapabilities;
+  endpoints: readonly BuiltinProviderEndpoint[];
 }
 
 export const BUILTIN_PROVIDERS: readonly BuiltinProviderDefinition[] = [
@@ -42,6 +52,96 @@ export const BUILTIN_PROVIDERS: readonly BuiltinProviderDefinition[] = [
     iconBg: '#f1f5f9',
     iconFg: '#0f172a',
     capabilities: { quota: true },
+    endpoints: [
+      {
+        type: 'openai',
+        baseUrl: 'https://ai-gateway.vercel.sh/v1',
+        defaultAuthHeader: 'authorization',
+      },
+      {
+        type: 'anthropic',
+        baseUrl: 'https://ai-gateway.vercel.sh',
+        defaultAuthHeader: 'authorization',
+      },
+    ],
+  },
+  {
+    id: 'commandcode',
+    label: 'CommandCode',
+    type: 'openai',
+    baseUrl: 'https://api.commandcode.ai/provider/v1',
+    suggestedName: 'commandcode',
+    defaultAuthHeader: 'authorization',
+    iconText: 'CC',
+    iconBg: '#e0f2fe',
+    iconFg: '#0284c7',
+    capabilities: { quota: true },
+    endpoints: [
+      {
+        type: 'openai',
+        baseUrl: 'https://api.commandcode.ai/provider/v1',
+        defaultAuthHeader: 'authorization',
+      },
+      {
+        type: 'anthropic',
+        baseUrl: 'https://api.commandcode.ai/provider',
+        matchBaseUrls: [
+          'https://api.commandcode.ai/provider',
+          'https://api.commandcode.ai/provider/v1',
+        ],
+        defaultAuthHeader: 'authorization',
+      },
+    ],
+  },
+  {
+    id: 'deepseek',
+    label: 'DeepSeek',
+    type: 'openai',
+    baseUrl: 'https://api.deepseek.com/v1',
+    matchBaseUrls: ['https://api.deepseek.com/v1', 'https://api.deepseek.com'],
+    suggestedName: 'deepseek',
+    defaultAuthHeader: 'authorization',
+    iconText: 'DS',
+    iconBg: '#e7edfb',
+    iconFg: '#3358cc',
+    capabilities: { quota: true },
+    endpoints: [
+      {
+        type: 'openai',
+        baseUrl: 'https://api.deepseek.com/v1',
+        matchBaseUrls: ['https://api.deepseek.com/v1', 'https://api.deepseek.com'],
+        defaultAuthHeader: 'authorization',
+      },
+      {
+        type: 'anthropic',
+        baseUrl: 'https://api.deepseek.com/anthropic',
+        defaultAuthHeader: 'x-api-key',
+      },
+    ],
+  },
+  {
+    id: 'volcengine-ark',
+    label: '火山方舟 CodingPlan',
+    type: 'openai',
+    baseUrl: 'https://ark.cn-beijing.volces.com/api/coding/v3',
+    suggestedName: 'ark-coding',
+    defaultAuthHeader: 'authorization',
+    iconText: '舟',
+    iconBg: '#fbe9e1',
+    iconFg: '#c8552c',
+    capabilities: { quota: false },
+    endpoints: [
+      {
+        type: 'openai',
+        baseUrl: 'https://ark.cn-beijing.volces.com/api/coding/v3',
+        defaultAuthHeader: 'authorization',
+      },
+      {
+        type: 'anthropic',
+        baseUrl: 'https://ark.cn-beijing.volces.com/api/coding',
+        defaultAuthHeader: 'x-api-key',
+      },
+    ],
   },
   {
     id: 'openai',
@@ -55,6 +155,14 @@ export const BUILTIN_PROVIDERS: readonly BuiltinProviderDefinition[] = [
     iconBg: '#e6f5f2',
     iconFg: '#10a37f',
     capabilities: { quota: false },
+    endpoints: [
+      {
+        type: 'openai',
+        baseUrl: 'https://api.openai.com/v1',
+        matchBaseUrls: ['https://api.openai.com/v1', 'https://api.openai.com'],
+        defaultAuthHeader: 'authorization',
+      },
+    ],
   },
   {
     id: 'anthropic',
@@ -67,69 +175,27 @@ export const BUILTIN_PROVIDERS: readonly BuiltinProviderDefinition[] = [
     iconBg: '#f6ece4',
     iconFg: '#d97757',
     capabilities: { quota: false },
-  },
-  {
-    id: 'volcengine-ark-openai',
-    label: '火山方舟 CodingPlan (OpenAI)',
-    type: 'openai',
-    baseUrl: 'https://ark.cn-beijing.volces.com/api/coding/v3',
-    suggestedName: 'ark-coding',
-    defaultAuthHeader: 'authorization',
-    iconText: '舟',
-    iconBg: '#fbe9e1',
-    iconFg: '#c8552c',
-    capabilities: { quota: false },
-  },
-  {
-    id: 'volcengine-ark-anthropic',
-    label: '火山方舟 CodingPlan (Anthropic)',
-    type: 'anthropic',
-    baseUrl: 'https://ark.cn-beijing.volces.com/api/coding',
-    suggestedName: 'ark-coding-anthropic',
-    defaultAuthHeader: 'x-api-key',
-    iconText: '舟',
-    iconBg: '#f6ece4',
-    iconFg: '#d97757',
-    capabilities: { quota: false },
-  },
-  {
-    id: 'deepseek-openai',
-    label: 'DeepSeek (OpenAI)',
-    type: 'openai',
-    baseUrl: 'https://api.deepseek.com/v1',
-    matchBaseUrls: ['https://api.deepseek.com/v1', 'https://api.deepseek.com'],
-    suggestedName: 'deepseek',
-    defaultAuthHeader: 'authorization',
-    iconText: 'DS',
-    iconBg: '#e7edfb',
-    iconFg: '#3358cc',
-    capabilities: { quota: true },
-  },
-  {
-    id: 'deepseek-anthropic',
-    label: 'DeepSeek (Anthropic)',
-    type: 'anthropic',
-    baseUrl: 'https://api.deepseek.com/anthropic',
-    suggestedName: 'deepseek-anthropic',
-    defaultAuthHeader: 'x-api-key',
-    iconText: 'DS',
-    iconBg: '#f6ece4',
-    iconFg: '#d97757',
-    capabilities: { quota: true },
-  },
-  {
-    id: 'commandcode',
-    label: 'CommandCode',
-    type: 'openai',
-    baseUrl: 'https://api.commandcode.ai/provider/v1',
-    suggestedName: 'commandcode',
-    defaultAuthHeader: 'authorization',
-    iconText: 'CC',
-    iconBg: '#e0f2fe',
-    iconFg: '#0284c7',
-    capabilities: { quota: false },
+    endpoints: [
+      {
+        type: 'anthropic',
+        baseUrl: 'https://api.anthropic.com',
+        defaultAuthHeader: 'x-api-key',
+      },
+    ],
   },
 ];
+
+interface BuiltinProviderLegacyAlias {
+  id: string;
+  preferredType: BuiltinProviderUpstreamType;
+}
+
+const BUILTIN_PROVIDER_LEGACY_ALIASES: Record<string, BuiltinProviderLegacyAlias> = {
+  'deepseek-openai': { id: 'deepseek', preferredType: 'openai' },
+  'deepseek-anthropic': { id: 'deepseek', preferredType: 'anthropic' },
+  'volcengine-ark-openai': { id: 'volcengine-ark', preferredType: 'openai' },
+  'volcengine-ark-anthropic': { id: 'volcengine-ark', preferredType: 'anthropic' },
+};
 
 const BUILTIN_PROVIDER_MAP = new Map<string, BuiltinProviderDefinition>(
   BUILTIN_PROVIDERS.map((provider) => [provider.id, provider]),
@@ -144,19 +210,68 @@ export function listBuiltinProviders(): BuiltinProviderDefinition[] {
     ...provider,
     ...(provider.matchBaseUrls ? { matchBaseUrls: [...provider.matchBaseUrls] } : {}),
     capabilities: { ...provider.capabilities },
+    endpoints: provider.endpoints.map((ep) => ({
+      ...ep,
+      ...(ep.matchBaseUrls ? { matchBaseUrls: [...ep.matchBaseUrls] } : {}),
+    })),
   }));
 }
 
-export function getBuiltinProviderById(id: string | null | undefined): BuiltinProviderDefinition | null {
+export function getBuiltinProviderAliasInfo(
+  id: string | null | undefined,
+): { def: BuiltinProviderDefinition; preferredType: BuiltinProviderUpstreamType | null; isLegacyAlias: boolean } | null {
   if (!id) return null;
   const trimmed = id.trim();
   if (!trimmed) return null;
-  return BUILTIN_PROVIDER_MAP.get(trimmed) ?? null;
+  const direct = BUILTIN_PROVIDER_MAP.get(trimmed);
+  if (direct) {
+    return { def: direct, preferredType: null, isLegacyAlias: false };
+  }
+  const alias = BUILTIN_PROVIDER_LEGACY_ALIASES[trimmed];
+  if (alias) {
+    const target = BUILTIN_PROVIDER_MAP.get(alias.id);
+    if (target) {
+      return { def: target, preferredType: alias.preferredType, isLegacyAlias: true };
+    }
+  }
+  return null;
 }
 
-export function isMatchingBuiltinBaseUrl(def: BuiltinProviderDefinition, targetBaseUrl: string): boolean {
+export function getBuiltinProviderById(id: string | null | undefined): BuiltinProviderDefinition | null {
+  return getBuiltinProviderAliasInfo(id)?.def ?? null;
+}
+
+export function getBuiltinEndpointForType(
+  def: BuiltinProviderDefinition,
+  type: BuiltinProviderUpstreamType,
+): BuiltinProviderEndpoint | null {
+  return def.endpoints.find((ep) => ep.type === type) ?? null;
+}
+
+export function isMatchingBuiltinEndpointUrl(
+  endpoint: BuiltinProviderEndpoint,
+  targetBaseUrl: string,
+): boolean {
   const normalizedTarget = normalizeBuiltinBaseUrl(targetBaseUrl);
   if (!normalizedTarget) return false;
+  const candidates = endpoint.matchBaseUrls ?? [endpoint.baseUrl];
+  return candidates.some((candidate) => normalizeBuiltinBaseUrl(candidate) === normalizedTarget);
+}
+
+export function isMatchingBuiltinBaseUrl(
+  def: BuiltinProviderDefinition,
+  targetBaseUrl: string,
+  type?: BuiltinProviderUpstreamType,
+): boolean {
+  const normalizedTarget = normalizeBuiltinBaseUrl(targetBaseUrl);
+  if (!normalizedTarget) return false;
+  if (type) {
+    const endpoint = getBuiltinEndpointForType(def, type);
+    return endpoint ? isMatchingBuiltinEndpointUrl(endpoint, normalizedTarget) : false;
+  }
+  if (def.endpoints.some((endpoint) => isMatchingBuiltinEndpointUrl(endpoint, normalizedTarget))) {
+    return true;
+  }
   const candidates = def.matchBaseUrls ?? [def.baseUrl];
   return candidates.some((candidate) => normalizeBuiltinBaseUrl(candidate) === normalizedTarget);
 }
@@ -165,8 +280,10 @@ export function matchBuiltinProvider(type: string, targetBaseUrl: string): Built
   const normalizedTarget = normalizeBuiltinBaseUrl(targetBaseUrl);
   if (!normalizedTarget) return null;
   return (
-    BUILTIN_PROVIDERS.find(
-      (provider) => provider.type === type && isMatchingBuiltinBaseUrl(provider, normalizedTarget),
+    BUILTIN_PROVIDERS.find((provider) =>
+      provider.endpoints.some(
+        (ep) => ep.type === type && isMatchingBuiltinEndpointUrl(ep, normalizedTarget),
+      ),
     ) ?? null
   );
 }
@@ -175,11 +292,18 @@ export function resolveBuiltinProviderForConfig(entry: {
   builtinProvider?: string | null;
   type?: string;
   targetBaseUrl: string;
+  endpoints?: readonly { type: string; targetBaseUrl: string }[];
 }): BuiltinProviderDefinition | null {
   if (typeof entry.builtinProvider === 'string' && entry.builtinProvider.trim().length > 0) {
     return getBuiltinProviderById(entry.builtinProvider);
   }
   if (entry.builtinProvider == null) {
+    if (entry.endpoints && entry.endpoints.length > 0) {
+      for (const ep of entry.endpoints) {
+        const matched = matchBuiltinProvider(ep.type, ep.targetBaseUrl);
+        if (matched) return matched;
+      }
+    }
     return matchBuiltinProvider(entry.type ?? 'openai', entry.targetBaseUrl);
   }
   return null;

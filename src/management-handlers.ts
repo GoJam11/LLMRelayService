@@ -393,7 +393,8 @@ export const MANAGEMENT_HANDLERS: Record<ManagementOperationId, ManagementHandle
     const channelName = params?.channelName ?? '';
     const payload = asObject(body);
     const model = typeof payload.model === 'string' && payload.model.trim() ? payload.model : undefined;
-    const result = await testProviderConnectivity(channelName, model);
+    const type = payload.type === 'openai' || payload.type === 'anthropic' ? payload.type : undefined;
+    const result = await testProviderConnectivity(channelName, model, type);
     return fromAdminResult(result);
   },
 

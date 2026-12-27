@@ -18,9 +18,16 @@ interface ModelConfig {
   [key: string]: unknown;
 }
 
+export interface ProviderProtocolEndpoint {
+  type: UpstreamType;
+  targetBaseUrl: string;
+  authHeader?: RouteAuthHeader;
+}
+
 interface ConfigEntry {
   type?: UpstreamType;
   targetBaseUrl: string;
+  endpoints?: ProviderProtocolEndpoint[];
   systemPrompt?: string;
   auth?: RouteAuthConfig;
   models?: ModelConfig[];
@@ -70,12 +77,62 @@ function parseJsonArray<T>(value: string, fieldName: string): T[] {
   return parsed as T[];
 }
 
+function parseEndpointsJson(value: string | null | undefined, channelName: string): ProviderProtocolEndpoint[] | undefined {
+  if (!value || !value.trim()) return undefined;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(value);
+  } catch (error) {
+    throw new Error(`Invalid ${channelName}.endpoints: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  if (!Array.isArray(parsed) || parsed.length === 0) return undefined;
+  const result: ProviderProtocolEndpoint[] = [];
+  for (const item of parsed) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const record = item as Record<string, unknown>;
+    const type: UpstreamType = record.type === 'anthropic' ? 'anthropic' : 'openai';
+    const targetBaseUrl = typeof record.targetBaseUrl === 'string' ? record.targetBaseUrl.trim() : '';
+    if (!targetBaseUrl) continue;
+    const authHeader: RouteAuthHeader | undefined =
+      record.authHeader === 'x-api-key' || record.authHeader === 'authorization'
+        ? record.authHeader
+        : undefined;
+    result.push({
+      type,
+      targetBaseUrl,
+      ...(authHeader ? { authHeader } : {}),
+    });
+  }
+  return result.length > 0 ? result : undefined;
+}
+
+function serializeEndpointsJson(endpoints: ProviderProtocolEndpoint[] | undefined): string {
+  if (!endpoints || endpoints.length === 0) return '';
+  return JSON.stringify(
+    endpoints.map((ep) => ({
+      type: ep.type,
+      targetBaseUrl: ep.targetBaseUrl,
+      ...(ep.authHeader ? { authHeader: ep.authHeader } : {}),
+    })),
+  );
+}
+
+function getPrimaryEndpoint(entry: ConfigEntry): { type: UpstreamType; targetBaseUrl: string } {
+  const first = entry.endpoints?.[0];
+  return {
+    type: first?.type ?? entry.type ?? 'openai',
+    targetBaseUrl: first?.targetBaseUrl ?? entry.targetBaseUrl,
+  };
+}
+
 function rowToConfigEntry(row: typeof consoleProviders.$inferSelect): ConfigEntry {
   if (row.authValue != null && row.authValue.length === 0) {
     throw new Error(`Provider "${row.channelName}" has invalid empty auth configuration in database.`);
   }
 
-  const providerType = row.type === 'anthropic' ? 'anthropic' : 'openai';
+  const parsedEndpoints = parseEndpointsJson(row.endpointsJson, row.channelName);
+  const providerType = parsedEndpoints?.[0]?.type ?? (row.type === 'anthropic' ? 'anthropic' : 'openai');
+  const targetBaseUrl = parsedEndpoints?.[0]?.targetBaseUrl ?? row.targetBaseUrl;
 
   const auth: RouteAuthConfig | undefined = row.authValue == null
     ? undefined
@@ -86,7 +143,8 @@ function rowToConfigEntry(row: typeof consoleProviders.$inferSelect): ConfigEntr
 
   return {
     type: providerType,
-    targetBaseUrl: row.targetBaseUrl,
+    targetBaseUrl,
+    ...(parsedEndpoints ? { endpoints: parsedEndpoints } : {}),
     ...(row.systemPrompt ? { systemPrompt: row.systemPrompt } : {}),
     models: parseJsonArray<ModelConfig>(row.modelsJson, `${row.channelName}.models`),
     priority: row.priority,
@@ -104,12 +162,14 @@ function rowToConfigEntry(row: typeof consoleProviders.$inferSelect): ConfigEntr
 }
 
 function serializeEntry(channelName: string, entry: ConfigEntry, now = Date.now(), providerUuid?: string) {
+  const primary = getPrimaryEndpoint(entry);
   return {
     channelName,
     providerUuid: providerUuid ?? entry.providerUuid ?? randomUUID(),
     builtinProvider: entry.builtinProvider ?? null,
-    type: entry.type ?? 'openai',
-    targetBaseUrl: entry.targetBaseUrl,
+    type: primary.type,
+    targetBaseUrl: primary.targetBaseUrl,
+    endpointsJson: serializeEndpointsJson(entry.endpoints),
     systemPrompt: entry.systemPrompt ?? null,
     modelsJson: JSON.stringify(entry.models ?? []),
     priority: entry.priority ?? 0,
@@ -165,8 +225,9 @@ export async function upsertConsoleProviderEntry(channelName: string, entry: Con
       target: consoleProviders.channelName,
       set: {
         builtinProvider: entry.builtinProvider ?? null,
-        type: entry.type ?? 'openai',
-        targetBaseUrl: entry.targetBaseUrl,
+        type: getPrimaryEndpoint(entry).type,
+        targetBaseUrl: getPrimaryEndpoint(entry).targetBaseUrl,
+        endpointsJson: serializeEndpointsJson(entry.endpoints),
         systemPrompt: entry.systemPrompt ?? null,
         modelsJson: JSON.stringify(entry.models ?? []),
         priority: entry.priority ?? 0,
@@ -195,8 +256,9 @@ export async function updateConsoleProviderEntry(currentChannelName: string, nex
     .set({
       channelName: nextChannelName,
       builtinProvider: entry.builtinProvider ?? null,
-      type: entry.type ?? 'openai',
-      targetBaseUrl: entry.targetBaseUrl,
+      type: getPrimaryEndpoint(entry).type,
+      targetBaseUrl: getPrimaryEndpoint(entry).targetBaseUrl,
+      endpointsJson: serializeEndpointsJson(entry.endpoints),
       systemPrompt: entry.systemPrompt ?? null,
       modelsJson: JSON.stringify(entry.models ?? []),
       priority: entry.priority ?? 0,

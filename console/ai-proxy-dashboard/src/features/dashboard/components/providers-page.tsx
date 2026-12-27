@@ -98,6 +98,13 @@ const typeLabels: Record<string, string> = {
 // ── Built-in channels (kept in sync with `src/builtin-providers.ts` and guarded
 // by `test/preset-channels.test.ts`). Also fetched live from
 // `/__console/api/builtin-providers` on mount.
+export type PresetChannelEndpoint = {
+  type: ProviderFormState["type"]
+  baseUrl: string
+  matchBaseUrls?: string[]
+  defaultAuthHeader: "x-api-key" | "authorization"
+}
+
 export type PresetChannel = {
   id: string
   label: string
@@ -113,6 +120,7 @@ export type PresetChannel = {
   capabilities?: {
     quota: boolean
   }
+  endpoints: PresetChannelEndpoint[]
 }
 
 export const PRESET_CHANNELS: PresetChannel[] = [
@@ -128,6 +136,96 @@ export const PRESET_CHANNELS: PresetChannel[] = [
     iconBg: "#f1f5f9",
     iconFg: "#0f172a",
     capabilities: { quota: true },
+    endpoints: [
+      {
+        type: "openai",
+        baseUrl: "https://ai-gateway.vercel.sh/v1",
+        defaultAuthHeader: "authorization",
+      },
+      {
+        type: "anthropic",
+        baseUrl: "https://ai-gateway.vercel.sh",
+        defaultAuthHeader: "authorization",
+      },
+    ],
+  },
+  {
+    id: "commandcode",
+    label: "CommandCode",
+    type: "openai",
+    baseUrl: "https://api.commandcode.ai/provider/v1",
+    suggestedName: "commandcode",
+    defaultAuthHeader: "authorization",
+    iconText: "CC",
+    iconBg: "#e0f2fe",
+    iconFg: "#0284c7",
+    capabilities: { quota: true },
+    endpoints: [
+      {
+        type: "openai",
+        baseUrl: "https://api.commandcode.ai/provider/v1",
+        defaultAuthHeader: "authorization",
+      },
+      {
+        type: "anthropic",
+        baseUrl: "https://api.commandcode.ai/provider",
+        matchBaseUrls: [
+          "https://api.commandcode.ai/provider",
+          "https://api.commandcode.ai/provider/v1",
+        ],
+        defaultAuthHeader: "authorization",
+      },
+    ],
+  },
+  {
+    id: "deepseek",
+    label: "DeepSeek",
+    type: "openai",
+    baseUrl: "https://api.deepseek.com/v1",
+    matchBaseUrls: ["https://api.deepseek.com/v1", "https://api.deepseek.com"],
+    suggestedName: "deepseek",
+    defaultAuthHeader: "authorization",
+    iconText: "DS",
+    iconBg: "#e7edfb",
+    iconFg: "#3358cc",
+    capabilities: { quota: true },
+    endpoints: [
+      {
+        type: "openai",
+        baseUrl: "https://api.deepseek.com/v1",
+        matchBaseUrls: ["https://api.deepseek.com/v1", "https://api.deepseek.com"],
+        defaultAuthHeader: "authorization",
+      },
+      {
+        type: "anthropic",
+        baseUrl: "https://api.deepseek.com/anthropic",
+        defaultAuthHeader: "x-api-key",
+      },
+    ],
+  },
+  {
+    id: "volcengine-ark",
+    label: "火山方舟 CodingPlan",
+    type: "openai",
+    baseUrl: "https://ark.cn-beijing.volces.com/api/coding/v3",
+    suggestedName: "ark-coding",
+    defaultAuthHeader: "authorization",
+    iconText: "舟",
+    iconBg: "#fbe9e1",
+    iconFg: "#c8552c",
+    capabilities: { quota: false },
+    endpoints: [
+      {
+        type: "openai",
+        baseUrl: "https://ark.cn-beijing.volces.com/api/coding/v3",
+        defaultAuthHeader: "authorization",
+      },
+      {
+        type: "anthropic",
+        baseUrl: "https://ark.cn-beijing.volces.com/api/coding",
+        defaultAuthHeader: "x-api-key",
+      },
+    ],
   },
   {
     id: "openai",
@@ -141,6 +239,14 @@ export const PRESET_CHANNELS: PresetChannel[] = [
     iconBg: "#e6f5f2",
     iconFg: "#10a37f",
     capabilities: { quota: false },
+    endpoints: [
+      {
+        type: "openai",
+        baseUrl: "https://api.openai.com/v1",
+        matchBaseUrls: ["https://api.openai.com/v1", "https://api.openai.com"],
+        defaultAuthHeader: "authorization",
+      },
+    ],
   },
   {
     id: "anthropic",
@@ -153,67 +259,13 @@ export const PRESET_CHANNELS: PresetChannel[] = [
     iconBg: "#f6ece4",
     iconFg: "#d97757",
     capabilities: { quota: false },
-  },
-  {
-    id: "volcengine-ark-openai",
-    label: "火山方舟 CodingPlan (OpenAI)",
-    type: "openai",
-    baseUrl: "https://ark.cn-beijing.volces.com/api/coding/v3",
-    suggestedName: "ark-coding",
-    defaultAuthHeader: "authorization",
-    iconText: "舟",
-    iconBg: "#fbe9e1",
-    iconFg: "#c8552c",
-    capabilities: { quota: false },
-  },
-  {
-    id: "volcengine-ark-anthropic",
-    label: "火山方舟 CodingPlan (Anthropic)",
-    type: "anthropic",
-    baseUrl: "https://ark.cn-beijing.volces.com/api/coding",
-    suggestedName: "ark-coding-anthropic",
-    defaultAuthHeader: "x-api-key",
-    iconText: "舟",
-    iconBg: "#f6ece4",
-    iconFg: "#d97757",
-    capabilities: { quota: false },
-  },
-  {
-    id: "deepseek-openai",
-    label: "DeepSeek (OpenAI)",
-    type: "openai",
-    baseUrl: "https://api.deepseek.com/v1",
-    matchBaseUrls: ["https://api.deepseek.com/v1", "https://api.deepseek.com"],
-    suggestedName: "deepseek",
-    defaultAuthHeader: "authorization",
-    iconText: "DS",
-    iconBg: "#e7edfb",
-    iconFg: "#3358cc",
-    capabilities: { quota: true },
-  },
-  {
-    id: "deepseek-anthropic",
-    label: "DeepSeek (Anthropic)",
-    type: "anthropic",
-    baseUrl: "https://api.deepseek.com/anthropic",
-    suggestedName: "deepseek-anthropic",
-    defaultAuthHeader: "x-api-key",
-    iconText: "DS",
-    iconBg: "#f6ece4",
-    iconFg: "#d97757",
-    capabilities: { quota: true },
-  },
-  {
-    id: "commandcode",
-    label: "CommandCode",
-    type: "openai",
-    baseUrl: "https://api.commandcode.ai/provider/v1",
-    suggestedName: "commandcode",
-    defaultAuthHeader: "authorization",
-    iconText: "CC",
-    iconBg: "#e0f2fe",
-    iconFg: "#0284c7",
-    capabilities: { quota: false },
+    endpoints: [
+      {
+        type: "anthropic",
+        baseUrl: "https://api.anthropic.com",
+        defaultAuthHeader: "x-api-key",
+      },
+    ],
   },
 ]
 
@@ -229,11 +281,13 @@ export function matchPreset(
   const target = normalizeBaseUrl(baseUrl)
   if (!target) return null
   return (
-    presets.find((preset) => {
-      if (preset.type !== type) return false
-      const candidates = preset.matchBaseUrls ?? [preset.baseUrl]
-      return candidates.some((candidate) => normalizeBaseUrl(candidate) === target)
-    }) ?? null
+    presets.find((preset) =>
+      preset.endpoints.some((ep) => {
+        if (ep.type !== type) return false
+        const candidates = ep.matchBaseUrls ?? [ep.baseUrl]
+        return candidates.some((candidate) => normalizeBaseUrl(candidate) === target)
+      }),
+    ) ?? null
   )
 }
 
@@ -251,6 +305,12 @@ function toPresetChannel(def: BuiltinProviderDefinition): PresetChannel {
     iconBg: def.iconBg,
     iconFg: def.iconFg,
     capabilities: def.capabilities,
+    endpoints: def.endpoints.map((ep) => ({
+      type: ep.type,
+      baseUrl: ep.baseUrl,
+      matchBaseUrls: ep.matchBaseUrls,
+      defaultAuthHeader: ep.defaultAuthHeader,
+    })),
   }
 }
 
@@ -261,12 +321,19 @@ type ModelRowState = {
   model: string
 }
 
+type EndpointFormRow = {
+  type: "anthropic" | "openai"
+  targetBaseUrl: string
+  authHeader: "auto" | "x-api-key" | "authorization"
+}
+
 type ProviderFormState = {
   channelName: string
   channelKind: ProviderChannelKind
   builtinProvider: string | null
   type: "anthropic" | "openai"
   targetBaseUrl: string
+  endpoints: EndpointFormRow[]
   priority: string
   routingVisibility: RoutingVisibility
   systemPrompt: string
@@ -279,6 +346,31 @@ type ProviderFormState = {
   autoSyncModels: boolean
   claudeCodeCompat: boolean
   models: ModelRowState[]
+}
+
+function getProviderEndpointList(provider: ProviderInfo): Array<{
+  type: "anthropic" | "openai"
+  targetBaseUrl: string
+  authHeader?: "x-api-key" | "authorization"
+}> {
+  if (provider.endpoints && provider.endpoints.length > 0) {
+    return provider.endpoints
+  }
+  return [
+    {
+      type: provider.type,
+      targetBaseUrl: provider.targetBaseUrl,
+      ...(provider.auth?.header ? { authHeader: provider.auth.header } : {}),
+    },
+  ]
+}
+
+function endpointsFromPreset(preset: PresetChannel): EndpointFormRow[] {
+  return preset.endpoints.map((ep) => ({
+    type: ep.type,
+    targetBaseUrl: ep.baseUrl,
+    authHeader: ep.defaultAuthHeader === getDefaultAuthHeaderForType(ep.type) ? "auto" : ep.defaultAuthHeader,
+  }))
 }
 
 function getDefaultAuthHeaderForType(type: ProviderFormState["type"]): ProviderFormState["authHeader"] {
@@ -310,12 +402,16 @@ function stripResponsesModeFromExtraFields(extraFields: Record<string, unknown> 
 function createFormState(provider?: ProviderInfo, presets: readonly PresetChannel[] = PRESET_CHANNELS): ProviderFormState {
   if (!provider) {
     const defaultBuiltin = presets[0] ?? null
+    const defaultEndpoints: EndpointFormRow[] = defaultBuiltin
+      ? endpointsFromPreset(defaultBuiltin)
+      : [{ type: "openai", targetBaseUrl: "", authHeader: "auto" }]
     return {
       channelName: "",
       channelKind: defaultBuiltin ? "builtin" : "custom",
       builtinProvider: defaultBuiltin?.id ?? null,
-      type: defaultBuiltin?.type ?? "openai",
-      targetBaseUrl: defaultBuiltin?.baseUrl ?? "",
+      type: defaultEndpoints[0]!.type,
+      targetBaseUrl: defaultEndpoints[0]!.targetBaseUrl,
+      endpoints: defaultEndpoints,
       priority: "0",
       routingVisibility: "direct",
       systemPrompt: "",
@@ -338,7 +434,17 @@ function createFormState(provider?: ProviderInfo, presets: readonly PresetChanne
       : null)
   const channelKind: ProviderChannelKind =
     provider.channelKind ?? (matched ? "builtin" : "custom")
-  const type = provider.type ?? "anthropic"
+  const rawEndpoints = getProviderEndpointList(provider)
+  const endpoints: EndpointFormRow[] = rawEndpoints.map((ep) => {
+    const defaultHdr = getDefaultAuthHeaderForType(ep.type)
+    const effectiveHdr = ep.authHeader ?? provider.auth?.header
+    return {
+      type: ep.type,
+      targetBaseUrl: ep.targetBaseUrl,
+      authHeader: !effectiveHdr || effectiveHdr === defaultHdr ? "auto" : effectiveHdr,
+    }
+  })
+  const type = endpoints[0]?.type ?? provider.type ?? "anthropic"
   const extraFields = stripResponsesModeFromExtraFields(provider.extraFields)
 
   return {
@@ -346,7 +452,8 @@ function createFormState(provider?: ProviderInfo, presets: readonly PresetChanne
     channelKind,
     builtinProvider: channelKind === "builtin" ? (provider.builtinProvider ?? matched?.id ?? null) : null,
     type,
-    targetBaseUrl: provider.targetBaseUrl ?? "",
+    targetBaseUrl: endpoints[0]?.targetBaseUrl ?? provider.targetBaseUrl ?? "",
+    endpoints,
     priority: String(provider.priority ?? 0),
     routingVisibility: provider.routingVisibility ?? "direct",
     systemPrompt: provider.systemPrompt ?? "",
@@ -406,39 +513,172 @@ function buildProviderPayload(
   state: ProviderFormState,
   mode: DialogMode,
 ): ProviderMutationPayload {
-  const targetBaseUrl = state.targetBaseUrl.trim()
   const priorityText = state.priority.trim()
   const apiKey = state.apiKey.trim()
+  const normalizedEndpoints = state.endpoints.map((ep) => ({
+    type: ep.type,
+    targetBaseUrl: ep.targetBaseUrl.trim(),
+    authHeader: ep.authHeader === "auto"
+      ? (ep.type === "anthropic" ? "x-api-key" : "authorization")
+      : ep.authHeader,
+  }))
+  const primary = normalizedEndpoints[0] ?? {
+    type: state.type,
+    targetBaseUrl: state.targetBaseUrl.trim(),
+    authHeader: state.authHeader === "auto"
+      ? (state.type === "anthropic" ? "x-api-key" : "authorization")
+      : state.authHeader,
+  }
+  const hasOpenAi = normalizedEndpoints.some((ep) => ep.type === "openai")
 
   const payload: ProviderMutationPayload = {
     channelName: state.channelName.trim(),
     builtinProvider: state.channelKind === "builtin" ? state.builtinProvider : null,
-    type: state.type,
-    targetBaseUrl,
+    type: primary.type,
+    targetBaseUrl: primary.targetBaseUrl,
+    endpoints: normalizedEndpoints,
     systemPrompt: state.systemPrompt.trim() || null,
     models: buildModels(state.models),
     priority: priorityText ? Number(priorityText) : 0,
     routingVisibility: state.routingVisibility,
-    responsesMode: state.type === "openai" ? state.responsesMode : null,
+    responsesMode: hasOpenAi ? state.responsesMode : null,
     extraFields: parseExtraJson(state.extraFieldsJson),
     autoSyncModels: state.autoSyncModels,
-    // 服务端对非 anthropic 渠道会强制关掉，这里直接传状态即可。
+    // 服务端对不含 anthropic 协议的渠道会强制关掉，这里直接传状态即可。
     claudeCodeCompat: state.claudeCodeCompat,
   }
 
-  const explicitHeader = state.authHeader === "auto" ? undefined : state.authHeader
+  const explicitHeader = primary.authHeader
 
   if (state.clearAuth) {
     payload.auth = null
   } else if (mode === "create") {
     if (apiKey) {
-      payload.auth = explicitHeader ? { header: explicitHeader, value: apiKey } : { value: apiKey } as never
+      payload.auth = { header: explicitHeader, value: apiKey }
     }
   } else if (state.apiKeyDirty) {
-    payload.auth = apiKey ? (explicitHeader ? { header: explicitHeader, value: apiKey } : { value: apiKey } as never) : null
+    payload.auth = apiKey ? { header: explicitHeader, value: apiKey } : null
   }
 
   return payload
+}
+
+function ProtocolEndpointsEditor({
+  idPrefix,
+  endpoints,
+  builtinPreset,
+  presetLocked,
+  onChange,
+}: {
+  idPrefix: string
+  endpoints: EndpointFormRow[]
+  builtinPreset: PresetChannel | null
+  presetLocked: boolean
+  onChange: (next: EndpointFormRow[]) => void
+}) {
+  const { t } = useTranslation()
+  const protocolOrder: Array<"openai" | "anthropic"> = ["openai", "anthropic"]
+
+  function toggleProtocol(proto: "openai" | "anthropic", enabled: boolean) {
+    const exists = endpoints.some((ep) => ep.type === proto)
+    if (enabled && !exists) {
+      const presetEp = builtinPreset?.endpoints.find((ep) => ep.type === proto)
+      const nextRow: EndpointFormRow = {
+        type: proto,
+        targetBaseUrl: presetEp?.baseUrl ?? "",
+        authHeader: presetEp
+          ? (presetEp.defaultAuthHeader === getDefaultAuthHeaderForType(proto) ? "auto" : presetEp.defaultAuthHeader)
+          : "auto",
+      }
+      onChange([...endpoints, nextRow])
+    } else if (!enabled && exists) {
+      if (endpoints.length <= 1) return
+      onChange(endpoints.filter((ep) => ep.type !== proto))
+    }
+  }
+
+  function updateEndpoint(proto: "openai" | "anthropic", patch: Partial<EndpointFormRow>) {
+    onChange(endpoints.map((ep) => (ep.type === proto ? { ...ep, ...patch } : ep)))
+  }
+
+  return (
+    <Field>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <FieldLabel>{t("providers.protocolsEndpointsLabel")}</FieldLabel>
+        <div className="flex items-center gap-3">
+          {protocolOrder.map((proto) => {
+            const checked = endpoints.some((ep) => ep.type === proto)
+            const supportedByPreset = !presetLocked || !builtinPreset || builtinPreset.endpoints.some((ep) => ep.type === proto)
+            const isOnlyOne = checked && endpoints.length <= 1
+            return (
+              <label
+                key={proto}
+                className={cn(
+                  "flex items-center gap-1.5 text-xs font-medium select-none",
+                  !supportedByPreset || isOnlyOne ? "cursor-not-allowed opacity-60" : "cursor-pointer",
+                )}
+                title={isOnlyOne ? t("providers.protocolEnableHint") : undefined}
+              >
+                <Checkbox
+                  checked={checked}
+                  disabled={!supportedByPreset || isOnlyOne}
+                  onCheckedChange={(val) => toggleProtocol(proto, val === true)}
+                />
+                <span>{typeLabels[proto]}</span>
+              </label>
+            )
+          })}
+        </div>
+      </div>
+
+      <div className="flex flex-col gap-2.5">
+        {endpoints.map((ep) => (
+          <div key={ep.type} className="flex flex-col gap-2 border border-border bg-muted/20 p-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="bg-accent px-2 py-0.5 text-[10.5px] font-semibold text-accent-foreground">
+                {typeLabels[ep.type]}
+              </span>
+              <div className="w-[180px]">
+                <Select
+                  value={ep.authHeader}
+                  onValueChange={(value) =>
+                    updateEndpoint(ep.type, { authHeader: value as EndpointFormRow["authHeader"] })
+                  }
+                >
+                  <SelectTrigger id={`${idPrefix}-auth-${ep.type}`} className="h-7 w-full text-xs">
+                    <SelectValue placeholder={t("providers.selectAuthMethod")} />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectGroup>
+                      <SelectItem value="auto">{t("providers.authMethodAuto")}</SelectItem>
+                      <SelectItem value="authorization">Authorization: Bearer</SelectItem>
+                      <SelectItem value="x-api-key">x-api-key</SelectItem>
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+            <Input
+              id={`${idPrefix}-url-${ep.type}`}
+              value={ep.targetBaseUrl}
+              readOnly={presetLocked}
+              aria-readonly={presetLocked}
+              placeholder={ep.type === "openai" ? "https://api.example.com/v1" : "https://api.example.com"}
+              className={cn(
+                "font-mono text-xs",
+                presetLocked && "cursor-not-allowed bg-muted/50 text-muted-foreground",
+              )}
+              onChange={(event) => updateEndpoint(ep.type, { targetBaseUrl: event.target.value })}
+            />
+          </div>
+        ))}
+      </div>
+
+      <FieldDescription>
+        {presetLocked ? t("providers.builtinLockedHint") : t("providers.protocolsEndpointsHint")}
+      </FieldDescription>
+    </Field>
+  )
 }
 
 function SegmentedToggle({
@@ -719,8 +959,12 @@ export function ProvidersPage({
 
     return {
       total: list.length,
-      anthropicCount: list.filter((provider) => provider.type === "anthropic").length,
-      openAiCount: list.filter((provider) => provider.type === "openai").length,
+      anthropicCount: list.filter((provider) =>
+        getProviderEndpointList(provider).some((ep) => ep.type === "anthropic"),
+      ).length,
+      openAiCount: list.filter((provider) =>
+        getProviderEndpointList(provider).some((ep) => ep.type === "openai"),
+      ).length,
       enabledCount: list.filter((provider) => provider.enabled).length,
       explicitOnlyCount: list.filter((provider) => provider.routingVisibility === "explicit_only").length,
     }
@@ -731,17 +975,20 @@ export function ProvidersPage({
     const query = searchQuery.trim().toLowerCase()
 
     return list.filter((provider) => {
-      const kind: ProviderChannelKind = provider.channelKind ?? (matchPreset(provider.type, provider.targetBaseUrl, builtinPresets) ? "builtin" : "custom")
+      const eps = getProviderEndpointList(provider)
+      const kind: ProviderChannelKind =
+        provider.channelKind ??
+        (eps.some((ep) => matchPreset(ep.type, ep.targetBaseUrl, builtinPresets)) ? "builtin" : "custom")
       const matchesSearch = !query || [
         provider.channelName,
-        provider.targetBaseUrl,
-        provider.type,
+        ...eps.map((ep) => ep.targetBaseUrl),
+        ...eps.map((ep) => ep.type),
         provider.builtinProviderLabel ?? "",
         provider.routingVisibility,
         provider.models.map((model) => model.model).join(" "),
       ].some((value) => value.toLowerCase().includes(query))
       const matchesKind = kindFilter === "all" || kind === kindFilter
-      const matchesType = typeFilter === "all" || provider.type === typeFilter
+      const matchesType = typeFilter === "all" || eps.some((ep) => ep.type === typeFilter)
       const matchesStatus =
         statusFilter === "all" ||
         (statusFilter === "enabled" && provider.enabled) ||
@@ -808,7 +1055,10 @@ export function ProvidersPage({
   }
 
   async function openSyncDialog() {
-    if (!dialogMode || !formState.targetBaseUrl.trim()) return
+    const syncEp =
+      formState.endpoints.find((ep) => ep.type === "openai") ??
+      formState.endpoints[0]
+    if (!dialogMode || !syncEp?.targetBaseUrl.trim()) return
     setSyncError("")
     setSyncModels([])
     setSyncSelected(new Set())
@@ -820,9 +1070,9 @@ export function ProvidersPage({
       // 编辑模式下若填了新密钥也优先用实时值，否则回退到按 channelName 读库内认证信息。
       if (dialogMode === "create" || formState.apiKey?.trim()) {
         data = await fetchUpstreamModelsPreview({
-          targetBaseUrl: formState.targetBaseUrl.trim(),
-          type: formState.type as 'openai' | 'anthropic',
-          authHeader: formState.authHeader ?? undefined,
+          targetBaseUrl: syncEp.targetBaseUrl.trim(),
+          type: syncEp.type,
+          authHeader: syncEp.authHeader ?? undefined,
           authValue: formState.apiKey?.trim() || undefined,
         })
       } else if (formState.channelName.trim()) {
@@ -961,6 +1211,7 @@ export function ProvidersPage({
         builtinProvider: p.builtinProvider ?? null,
         type: p.type,
         targetBaseUrl: p.targetBaseUrl,
+        endpoints: getProviderEndpointList(p),
         systemPrompt: p.systemPrompt,
         priority: p.priority,
         enabled: p.enabled,
@@ -1082,12 +1333,14 @@ export function ProvidersPage({
                       matchPreset(formState.type, formState.targetBaseUrl, builtinPresets) ??
                       builtinPresets[0]
                     if (matched) {
+                      const nextEps = endpointsFromPreset(matched)
                       setFormState((current) => ({
                         ...current,
                         channelKind: "builtin",
                         builtinProvider: matched.id,
-                        type: matched.type,
-                        targetBaseUrl: matched.baseUrl,
+                        type: nextEps[0]!.type,
+                        targetBaseUrl: nextEps[0]!.targetBaseUrl,
+                        endpoints: nextEps,
                         authHeader: "auto",
                       }))
                     }
@@ -1115,41 +1368,30 @@ export function ProvidersPage({
               <BuiltinChannelPicker
                 presets={builtinPresets}
                 selectedId={formState.builtinProvider}
-                onPick={(preset) =>
+                onPick={(preset) => {
+                  const nextEps = endpointsFromPreset(preset)
                   setFormState((current) => ({
                     ...current,
                     channelKind: "builtin",
                     builtinProvider: preset.id,
-                    type: preset.type,
-                    targetBaseUrl: preset.baseUrl,
+                    type: nextEps[0]!.type,
+                    targetBaseUrl: nextEps[0]!.targetBaseUrl,
+                    endpoints: nextEps,
                     authHeader: "auto",
                   }))
-                }
+                }}
               />
             ) : null}
 
-            <Field>
-              <FieldLabel htmlFor="pane-channel-name">{t("providers.channelNameLabel")}</FieldLabel>
-              <Input
-                id="pane-channel-name"
-                value={formState.channelName}
-                onChange={(event) => setFormState((current) => ({ ...current, channelName: event.target.value }))}
-              />
-              <FieldDescription>{t("providers.channelNameHint", { name: formState.channelName || "channel-name" })}</FieldDescription>
-            </Field>
-
-            <div className="grid gap-4 sm:grid-cols-2">
-              <Field>
-                <FieldLabel>{t("providers.typeLabel")}</FieldLabel>
-                <SegmentedToggle
-                  value={formState.type}
-                  disabled={presetLocked}
-                  onChange={(value) => setFormState((current) => ({ ...current, type: value as ProviderFormState["type"] }))}
-                  options={[
-                    { value: "anthropic", label: "Anthropic" },
-                    { value: "openai", label: "OpenAI" },
-                  ]}
+            <div className="grid gap-4 sm:grid-cols-3">
+              <Field className="sm:col-span-2">
+                <FieldLabel htmlFor="pane-channel-name">{t("providers.channelNameLabel")}</FieldLabel>
+                <Input
+                  id="pane-channel-name"
+                  value={formState.channelName}
+                  onChange={(event) => setFormState((current) => ({ ...current, channelName: event.target.value }))}
                 />
+                <FieldDescription>{t("providers.channelNameHint", { name: formState.channelName || "channel-name" })}</FieldDescription>
               </Field>
               <Field>
                 <FieldLabel htmlFor="pane-priority">{t("providers.priorityLabel")}</FieldLabel>
@@ -1162,39 +1404,20 @@ export function ProvidersPage({
               </Field>
             </div>
 
-            <Field>
-              <FieldLabel htmlFor="pane-target-url">{t("providers.targetUrlLabel")}</FieldLabel>
-              <Input
-                id="pane-target-url"
-                value={formState.targetBaseUrl}
-                readOnly={presetLocked}
-                aria-readonly={presetLocked}
-                className={cn(presetLocked && "cursor-not-allowed bg-muted/50 text-muted-foreground")}
-                onChange={(event) => setFormState((current) => ({ ...current, targetBaseUrl: event.target.value }))}
-              />
-              <FieldDescription>
-                {presetLocked
-                  ? t("providers.builtinLockedHint")
-                  : formState.type === "openai"
-                    ? t("providers.targetUrlOpenaiHint")
-                    : t("providers.targetUrlAnthropicHint")}
-              </FieldDescription>
-            </Field>
-
-            <Field>
-              <FieldLabel htmlFor="pane-auth-header">{t("providers.authMethodLabel")}</FieldLabel>
-              <Select
-                value={formState.authHeader}
-                onValueChange={(value) => setFormState((current) => ({ ...current, authHeader: value as ProviderFormState["authHeader"], apiKeyDirty: true, clearAuth: false }))}
-              >
-                <SelectTrigger id="pane-auth-header" className="w-full"><SelectValue placeholder={t("providers.selectAuthMethod")} /></SelectTrigger>
-                <SelectContent><SelectGroup>
-                  <SelectItem value="auto">{t("providers.authMethodAuto")}</SelectItem>
-                  <SelectItem value="x-api-key">x-api-key</SelectItem>
-                  <SelectItem value="authorization">Authorization: Bearer</SelectItem>
-                </SelectGroup></SelectContent>
-              </Select>
-            </Field>
+            <ProtocolEndpointsEditor
+              idPrefix="pane"
+              endpoints={formState.endpoints}
+              builtinPreset={builtinPresets.find((p) => p.id === formState.builtinProvider) ?? null}
+              presetLocked={presetLocked}
+              onChange={(nextEndpoints) =>
+                setFormState((current) => ({
+                  ...current,
+                  endpoints: nextEndpoints,
+                  type: nextEndpoints[0]?.type ?? current.type,
+                  targetBaseUrl: nextEndpoints[0]?.targetBaseUrl ?? current.targetBaseUrl,
+                }))
+              }
+            />
 
             <Field>
               <FieldLabel htmlFor="pane-auth-value">{t("providers.credentialLabel")}</FieldLabel>
@@ -1293,7 +1516,7 @@ export function ProvidersPage({
               </div>
             </Field>
 
-            {formState.type === "openai" ? (
+            {formState.endpoints.some((ep) => ep.type === "openai") ? (
               <Field>
                 <FieldLabel>{t("providers.responsesModeLabel")}</FieldLabel>
                 <SegmentedToggle
@@ -1308,7 +1531,7 @@ export function ProvidersPage({
               </Field>
             ) : null}
 
-            {formState.type === "anthropic" ? (
+            {formState.endpoints.some((ep) => ep.type === "anthropic") ? (
               <Field>
                 <FieldLabel>{t("providers.claudeCodeCompatLabel")}</FieldLabel>
                 <div className="flex items-start gap-2 rounded-[10px] border border-input bg-muted/30 px-3 py-2">
@@ -1478,9 +1701,10 @@ export function ProvidersPage({
                     const selected =
                       dialogOpen && dialogMode === "edit" && activeProvider?.channelName === provider.channelName
                     const testResult = testResults.get(provider.channelName)
+                    const eps = getProviderEndpointList(provider)
                     const kind: ProviderChannelKind =
                       provider.channelKind ??
-                      (matchPreset(provider.type, provider.targetBaseUrl, builtinPresets) ? "builtin" : "custom")
+                      (eps.some((ep) => matchPreset(ep.type, ep.targetBaseUrl, builtinPresets)) ? "builtin" : "custom")
                     const quotaState = quotaMap.get(provider.channelName)
                     return (
                       <button
@@ -1493,7 +1717,7 @@ export function ProvidersPage({
                           !provider.enabled && "opacity-60",
                         )}
                       >
-                        <div className="flex items-center gap-2.5">
+                        <div className="flex flex-wrap items-center gap-2">
                           <span
                             className="h-2 w-2 shrink-0 rounded-full"
                             style={{ background: provider.enabled ? "var(--lrs-success)" : "var(--lrs-faint)" }}
@@ -1511,9 +1735,14 @@ export function ProvidersPage({
                               ? `${t("providers.builtinBadge")}${provider.builtinProviderLabel ? ` · ${provider.builtinProviderLabel}` : ""}`
                               : t("providers.customBadge")}
                           </span>
-                          <span className="bg-accent px-2 py-0.5 text-[10.5px] font-semibold text-accent-foreground">
-                            {typeLabels[provider.type] ?? provider.type}
-                          </span>
+                          {eps.map((ep) => (
+                            <span
+                              key={ep.type}
+                              className="bg-accent px-2 py-0.5 text-[10.5px] font-semibold text-accent-foreground"
+                            >
+                              {typeLabels[ep.type] ?? ep.type}
+                            </span>
+                          ))}
                           {provider.routingVisibility === "explicit_only" ? (
                             <span className="rounded-md bg-muted px-2 py-0.5 text-[10.5px] font-semibold text-muted-foreground">
                               backend-only
@@ -1528,7 +1757,18 @@ export function ProvidersPage({
                           ) : null}
                           <span className="ml-auto font-mono text-[11px] text-muted-foreground">priority {provider.priority}</span>
                         </div>
-                        <div className="mt-1.5 font-mono text-[11px] text-muted-foreground">{provider.targetBaseUrl}</div>
+                        <div className="mt-1.5 flex flex-col gap-0.5 font-mono text-[11px] text-muted-foreground">
+                          {eps.map((ep) => (
+                            <div key={ep.type} className="truncate">
+                              {eps.length > 1 ? (
+                                <span className="mr-1.5 inline-block text-[10px] uppercase opacity-70">
+                                  {ep.type}
+                                </span>
+                              ) : null}
+                              {ep.targetBaseUrl}
+                            </div>
+                          ))}
+                        </div>
                         {provider.supportsQuota ? (
                           <ProviderInlineQuotaStrip state={quotaState} />
                         ) : null}
@@ -1595,12 +1835,14 @@ export function ProvidersPage({
                           ? builtinPresets.find((p) => p.id === formState.builtinProvider)
                           : null) ?? builtinPresets[0]
                       if (chosen) {
+                        const nextEps = endpointsFromPreset(chosen)
                         setFormState((current) => ({
                           ...current,
                           channelKind: "builtin",
                           builtinProvider: chosen.id,
-                          type: chosen.type,
-                          targetBaseUrl: chosen.baseUrl,
+                          type: nextEps[0]!.type,
+                          targetBaseUrl: nextEps[0]!.targetBaseUrl,
+                          endpoints: nextEps,
                           channelName: current.channelName.trim() ? current.channelName : chosen.suggestedName,
                           authHeader: "auto",
                           autoSyncModels: chosen.defaultAutoSyncModels ?? current.autoSyncModels,
@@ -1612,6 +1854,10 @@ export function ProvidersPage({
                         channelKind: "custom",
                         builtinProvider: null,
                         targetBaseUrl: matchPreset(current.type, current.targetBaseUrl, builtinPresets) ? "" : current.targetBaseUrl,
+                        endpoints: current.endpoints.map((ep) => ({
+                          ...ep,
+                          targetBaseUrl: matchPreset(ep.type, ep.targetBaseUrl, builtinPresets) ? "" : ep.targetBaseUrl,
+                        })),
                       }))
                     }
                   }}
@@ -1632,12 +1878,14 @@ export function ProvidersPage({
                       const shouldReplaceName =
                         !current.channelName.trim() ||
                         (previousPreset && current.channelName.trim() === previousPreset.suggestedName)
+                      const nextEps = endpointsFromPreset(preset)
                       return {
                         ...current,
                         channelKind: "builtin",
                         builtinProvider: preset.id,
-                        type: preset.type,
-                        targetBaseUrl: preset.baseUrl,
+                        type: nextEps[0]!.type,
+                        targetBaseUrl: nextEps[0]!.targetBaseUrl,
+                        endpoints: nextEps,
                         channelName: shouldReplaceName ? preset.suggestedName : current.channelName,
                         authHeader: "auto",
                         autoSyncModels: preset.defaultAutoSyncModels ?? false,
@@ -1647,27 +1895,14 @@ export function ProvidersPage({
                 />
               ) : null}
 
-              <Field>
-                <FieldLabel htmlFor="create-channel-name">{t("providers.channelNameLabel")}</FieldLabel>
-                <Input
-                  id="create-channel-name"
-                  value={formState.channelName}
-                  placeholder={t("providers.createChannelNamePlaceholder")}
-                  onChange={(event) => setFormState((current) => ({ ...current, channelName: event.target.value }))}
-                />
-              </Field>
-
-              <div className="grid gap-4 sm:grid-cols-2">
-                <Field>
-                  <FieldLabel>{t("providers.typeLabel")}</FieldLabel>
-                  <SegmentedToggle
-                    value={formState.type}
-                    disabled={presetLocked}
-                    onChange={(value) => setFormState((current) => ({ ...current, type: value as ProviderFormState["type"] }))}
-                    options={[
-                      { value: "openai", label: "OpenAI" },
-                      { value: "anthropic", label: "Anthropic" },
-                    ]}
+              <div className="grid gap-4 sm:grid-cols-3">
+                <Field className="sm:col-span-2">
+                  <FieldLabel htmlFor="create-channel-name">{t("providers.channelNameLabel")}</FieldLabel>
+                  <Input
+                    id="create-channel-name"
+                    value={formState.channelName}
+                    placeholder={t("providers.createChannelNamePlaceholder")}
+                    onChange={(event) => setFormState((current) => ({ ...current, channelName: event.target.value }))}
                   />
                 </Field>
                 <Field>
@@ -1681,25 +1916,20 @@ export function ProvidersPage({
                 </Field>
               </div>
 
-              <Field>
-                <FieldLabel htmlFor="create-target-url">{t("providers.targetUrlLabel")}</FieldLabel>
-                <Input
-                  id="create-target-url"
-                  value={formState.targetBaseUrl}
-                  placeholder={t("providers.createBaseUrlPlaceholder")}
-                  readOnly={presetLocked}
-                  aria-readonly={presetLocked}
-                  className={cn(presetLocked && "cursor-not-allowed bg-muted/50 text-muted-foreground")}
-                  onChange={(event) => setFormState((current) => ({ ...current, targetBaseUrl: event.target.value }))}
-                />
-                <FieldDescription>
-                  {presetLocked
-                    ? t("providers.builtinLockedHint")
-                    : formState.type === "openai"
-                      ? t("providers.targetUrlOpenaiHint")
-                      : t("providers.targetUrlAnthropicHint")}
-                </FieldDescription>
-              </Field>
+              <ProtocolEndpointsEditor
+                idPrefix="create"
+                endpoints={formState.endpoints}
+                builtinPreset={builtinPresets.find((p) => p.id === formState.builtinProvider) ?? null}
+                presetLocked={presetLocked}
+                onChange={(nextEndpoints) =>
+                  setFormState((current) => ({
+                    ...current,
+                    endpoints: nextEndpoints,
+                    type: nextEndpoints[0]?.type ?? current.type,
+                    targetBaseUrl: nextEndpoints[0]?.targetBaseUrl ?? current.targetBaseUrl,
+                  }))
+                }
+              />
 
               <Field>
                 <FieldLabel htmlFor="create-auth-value">{t("providers.credentialLabel")}</FieldLabel>
@@ -1771,7 +2001,7 @@ export function ProvidersPage({
                 </div>
               </Field>
 
-              {formState.type === "openai" ? (
+              {formState.endpoints.some((ep) => ep.type === "openai") ? (
                 <Field>
                   <FieldLabel>{t("providers.responsesModeLabel")}</FieldLabel>
                   <SegmentedToggle
@@ -2083,10 +2313,14 @@ export function ProvidersPage({
                         ...(p.builtinProvider !== undefined ? { builtinProvider: p.builtinProvider } : {}),
                         type: p.type,
                         targetBaseUrl: p.targetBaseUrl,
+                        ...(Array.isArray(p.endpoints) && p.endpoints.length > 0 ? { endpoints: p.endpoints } : {}),
                         systemPrompt: p.systemPrompt ?? null,
                         models: p.models ?? [],
                         priority: p.priority ?? 0,
-                        responsesMode: p.type === "openai" ? (p.responsesMode ?? "native") : null,
+                        responsesMode:
+                          (Array.isArray(p.endpoints) ? p.endpoints.some((ep: any) => ep.type === "openai") : p.type === "openai")
+                            ? (p.responsesMode ?? "native")
+                            : null,
                         extraFields: p.extraFields ?? null,
                         auth: p.auth ?? null,
                         // 导出里带了启用状态，导入时别把禁用渠道又打开。

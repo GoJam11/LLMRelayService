@@ -1,0 +1,1 @@
+ALTER TABLE "console_providers" ADD COLUMN "endpoints_json" text DEFAULT '' NOT NULL;

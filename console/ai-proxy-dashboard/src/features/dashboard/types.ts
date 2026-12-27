@@ -250,7 +250,21 @@ export type SortDirection = "asc" | "desc"
 export type ProviderModelInfo = {
   model: string
   context?: number
+  protocols?: Array<"openai" | "anthropic">
   [key: string]: unknown
+}
+
+export type ProviderProtocolEndpoint = {
+  type: "anthropic" | "openai"
+  targetBaseUrl: string
+  authHeader?: "x-api-key" | "authorization"
+}
+
+export type BuiltinProviderEndpoint = {
+  type: "anthropic" | "openai"
+  baseUrl: string
+  matchBaseUrls?: string[]
+  defaultAuthHeader: "x-api-key" | "authorization"
 }
 
 export type ProviderAuthInfo = {
@@ -278,6 +292,7 @@ export type BuiltinProviderDefinition = {
   capabilities: {
     quota: boolean
   }
+  endpoints: BuiltinProviderEndpoint[]
 }
 
 export type ProviderQuotaWindow = {
@@ -309,6 +324,7 @@ export type ProviderQuotaSnapshot = {
   currency: string
   balance: number | null
   totalUsed: number | null
+  planName?: string
   isAvailable?: boolean
   balanceBreakdown?: ProviderBalanceBreakdownItem[]
   windows: ProviderQuotaWindow[]
@@ -321,6 +337,7 @@ export type ProviderInfo = {
   channelName: string
   type: "anthropic" | "openai"
   targetBaseUrl: string
+  endpoints?: ProviderProtocolEndpoint[]
   systemPrompt: string | null
   priority: number
   enabled: boolean
@@ -348,6 +365,7 @@ export type ProviderMutationPayload = {
   builtinProvider?: string | null
   type?: "anthropic" | "openai"
   targetBaseUrl?: string
+  endpoints?: ProviderProtocolEndpoint[] | null
   systemPrompt?: string | null
   models?: Array<string | ProviderModelInfo> | null
   priority?: number

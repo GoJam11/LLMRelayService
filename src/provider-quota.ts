@@ -4,8 +4,10 @@
  * Currently implemented adapters:
  *   - `vercel`: Vercel AI Gateway (`GET /v1/credits` — 5h rolling window, monthly Token Pass,
  *     account balance, and lifetime spend).
- *   - `deepseek-openai` / `deepseek-anthropic`: DeepSeek Official (`GET /user/balance` —
- *     availability flag and per-currency total/granted/topped-up balances).
+ *   - `deepseek`: DeepSeek Official (`GET /user/balance` — availability flag and per-currency
+ *     total/granted/topped-up balances).
+ *   - `commandcode`: CommandCode (`GET /alpha/billing/credits` + best-effort
+ *     `GET /alpha/billing/subscriptions` — 5h/weekly rolling windows, monthly grant, and balance).
  */
 
 import { getBuiltinProviderById, type BuiltinProviderDefinition } from './builtin-providers';
@@ -43,6 +45,7 @@ export interface ProviderQuotaSnapshot {
   currency: string;
   balance: number | null;
   totalUsed: number | null;
+  planName?: string;
   isAvailable?: boolean;
   balanceBreakdown?: ProviderBalanceBreakdownItem[];
   windows: ProviderQuotaWindow[];
@@ -436,10 +439,278 @@ async function fetchDeepSeekBalanceQuota(
   return parseDeepSeekBalancePayload(ctx.channelName, ctx.builtinProvider, raw, Date.now());
 }
 
+interface CommandCodePlanInfo {
+  id: string;
+  displayName: string;
+  monthlyCreditsUSD: number;
+}
+
+const COMMAND_CODE_PLAN_CATALOG: Record<string, CommandCodePlanInfo> = {
+  'individual-go': { id: 'individual-go', displayName: 'Go', monthlyCreditsUSD: 10 },
+  'individual-go-v1': { id: 'individual-go-v1', displayName: 'Go', monthlyCreditsUSD: 10 },
+  'individual-goat': { id: 'individual-goat', displayName: 'GOAT', monthlyCreditsUSD: 70 },
+  'individual-pro': { id: 'individual-pro', displayName: 'Pro', monthlyCreditsUSD: 30 },
+  'individual-pro-v1': { id: 'individual-pro-v1', displayName: 'Pro', monthlyCreditsUSD: 80 },
+  'individual-max': { id: 'individual-max', displayName: 'Max', monthlyCreditsUSD: 150 },
+  'individual-ultra': { id: 'individual-ultra', displayName: 'Ultra', monthlyCreditsUSD: 300 },
+};
+
+function parseEpochOrIsoDate(value: unknown): string | null {
+  const num = parseFiniteNumber(value);
+  if (num != null) {
+    if (num <= 0) return null;
+    const ms = num > 10_000_000_000 ? num : num * 1000;
+    const d = new Date(ms);
+    return Number.isFinite(d.getTime()) ? d.toISOString() : null;
+  }
+  const iso = parseOptionalIsoString(value);
+  if (!iso) return null;
+  const ms = Date.parse(iso);
+  return Number.isFinite(ms) ? new Date(ms).toISOString() : null;
+}
+
+function parseCommandCodeSubscription(raw: unknown): {
+  planId: string;
+  status: string;
+  currentPeriodEnd: string | null;
+} | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const root = raw as Record<string, unknown>;
+  if (root.success !== true) return null;
+  if (!root.data || typeof root.data !== 'object' || Array.isArray(root.data)) return null;
+  const data = root.data as Record<string, unknown>;
+  const planId = typeof data.planId === 'string' ? data.planId.trim() : '';
+  if (!planId) return null;
+  return {
+    planId,
+    status: typeof data.status === 'string' ? data.status : 'unknown',
+    currentPeriodEnd: parseEpochOrIsoDate(data.currentPeriodEnd),
+  };
+}
+
+function buildCommandCodeWindow(
+  id: string,
+  period: QuotaWindowPeriod,
+  label: string,
+  rawWindow: unknown,
+): ProviderQuotaWindow | null {
+  if (!rawWindow || typeof rawWindow !== 'object' || Array.isArray(rawWindow)) return null;
+  const win = rawWindow as Record<string, unknown>;
+  const cap = parseFiniteNumber(win.cap);
+  if (cap == null || cap <= 0) return null;
+  const used = parseFiniteNumber(win.used) ?? 0;
+  const remaining = Math.max(0, cap - used);
+  const resetsAt = parseEpochOrIsoDate(win.resetAt);
+  const { usedPercent, remainingPercent } = computePercents(cap, used, remaining);
+  const status: QuotaWindowStatus =
+    win.exceeded === true || remaining <= 0
+      ? 'exhausted'
+      : !resetsAt && used === 0
+        ? 'idle'
+        : 'active';
+  return {
+    id,
+    period,
+    label,
+    unit: 'usd',
+    limit: cap,
+    used,
+    remaining,
+    remainingPercent,
+    usedPercent,
+    startedAt: null,
+    resetsAt,
+    status,
+  };
+}
+
+/**
+ * Parse CommandCode `/alpha/billing/credits` (and optional `/alpha/billing/subscriptions`)
+ * responses into a normalized quota snapshot. Ported from CodexBar's CommandCode fetcher.
+ */
+export function parseCommandCodeQuotaPayload(
+  channelName: string,
+  builtinDef: BuiltinProviderDefinition,
+  creditsRaw: unknown,
+  subscriptionRaw: unknown,
+  fetchedAt = Date.now(),
+): ProviderQuotaSnapshot {
+  const root = creditsRaw && typeof creditsRaw === 'object' && !Array.isArray(creditsRaw)
+    ? (creditsRaw as Record<string, unknown>)
+    : {};
+  const credits = root.credits && typeof root.credits === 'object' && !Array.isArray(root.credits)
+    ? (root.credits as Record<string, unknown>)
+    : null;
+  if (!credits) {
+    throw new Error('CommandCode 额度接口缺少 credits 字段');
+  }
+  const monthlyCredits = parseFiniteNumber(credits.monthlyCredits);
+  if (monthlyCredits == null) {
+    throw new Error('CommandCode 额度接口缺少 monthlyCredits 字段');
+  }
+  const purchasedCredits = parseFiniteNumber(credits.purchasedCredits) ?? 0;
+  const freeCredits = parseFiniteNumber(credits.freeCredits) ?? 0;
+  const monthlyCreditsGranted = parseFiniteNumber(credits.monthlyCreditsGranted);
+
+  const windowLimits = (root.windowLimits && typeof root.windowLimits === 'object' && !Array.isArray(root.windowLimits)
+    ? (root.windowLimits as Record<string, unknown>)
+    : null) ?? (credits.windowLimits && typeof credits.windowLimits === 'object' && !Array.isArray(credits.windowLimits)
+    ? (credits.windowLimits as Record<string, unknown>)
+    : null);
+
+  const windows: ProviderQuotaWindow[] = [];
+  const fiveHour = buildCommandCodeWindow('window_5h', '5h', '5小时窗口', windowLimits?.fiveHour);
+  if (fiveHour) windows.push(fiveHour);
+  const weekly = buildCommandCodeWindow('window_weekly', 'weekly', '每周额度', windowLimits?.weekly);
+  if (weekly) windows.push(weekly);
+
+  const subscription = parseCommandCodeSubscription(subscriptionRaw);
+  const catalogPlan = subscription ? COMMAND_CODE_PLAN_CATALOG[subscription.planId.toLowerCase()] : undefined;
+  const monthlyLimit =
+    monthlyCreditsGranted != null && monthlyCreditsGranted > 0
+      ? monthlyCreditsGranted
+      : catalogPlan?.monthlyCreditsUSD ?? null;
+
+  if (monthlyLimit != null || monthlyCredits > 0) {
+    const used = monthlyLimit != null ? Math.max(0, monthlyLimit - monthlyCredits) : null;
+    const { usedPercent, remainingPercent } = computePercents(monthlyLimit, used, monthlyCredits);
+    windows.push({
+      id: 'monthly_credits',
+      period: 'monthly',
+      label: '月度额度',
+      unit: 'usd',
+      limit: monthlyLimit,
+      used,
+      remaining: monthlyCredits,
+      remainingPercent,
+      usedPercent,
+      startedAt: null,
+      resetsAt: subscription?.currentPeriodEnd ?? null,
+      status: monthlyCredits <= 0 ? 'exhausted' : 'active',
+    });
+  }
+
+  const totalBalance = Math.round((monthlyCredits + purchasedCredits + freeCredits) * 1e6) / 1e6;
+  const planName = catalogPlan?.displayName ?? subscription?.planId;
+
+  return {
+    channelName,
+    builtinProvider: builtinDef.id,
+    builtinProviderLabel: builtinDef.label,
+    currency: 'USD',
+    balance: totalBalance,
+    totalUsed: null,
+    ...(planName ? { planName } : {}),
+    windows,
+    fetchedAt,
+    cached: false,
+    raw: {
+      credits: creditsRaw,
+      ...(subscriptionRaw !== undefined ? { subscription: subscriptionRaw } : {}),
+    },
+  };
+}
+
+function buildCommandCodeOrigin(targetBaseUrl: string): string {
+  try {
+    return new URL(targetBaseUrl).origin;
+  } catch {
+    return 'https://api.commandcode.ai';
+  }
+}
+
+async function fetchCommandCodeQuota(
+  ctx: ProviderQuotaRequestContext,
+  fetchImpl: typeof fetch,
+): Promise<ProviderQuotaSnapshot> {
+  const origin = buildCommandCodeOrigin(ctx.targetBaseUrl);
+  const headers = {
+    ...buildBearerAuthHeader(ctx.authValue),
+    Accept: 'application/json',
+  };
+
+  // Start best-effort subscription enrichment in parallel with credits lookup.
+  const subController = new AbortController();
+  const subPromise = fetchImpl(`${origin}/alpha/billing/subscriptions`, {
+    method: 'GET',
+    headers,
+    signal: subController.signal,
+  })
+    .then(async (res) => (res.ok ? res.json().catch(() => null) : null))
+    .catch(() => null);
+
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), ctx.timeoutMs ?? DEFAULT_QUOTA_TIMEOUT_MS);
+
+  let creditsRes: Response;
+  try {
+    creditsRes = await fetchImpl(`${origin}/alpha/billing/credits`, {
+      method: 'GET',
+      headers,
+      signal: controller.signal,
+    });
+  } catch (error) {
+    subController.abort();
+    const message = error instanceof Error ? error.message : String(error);
+    if (message.includes('aborted') || message.includes('AbortError')) {
+      throw new Error('查询 CommandCode 剩余额度超时（15 秒）');
+    }
+    throw new Error(`查询 CommandCode 剩余额度失败: ${message}`);
+  } finally {
+    clearTimeout(timeoutId);
+  }
+
+  if (!creditsRes.ok) {
+    subController.abort();
+    const errorText = await creditsRes.text().catch(() => '');
+    let errorDetail = '';
+    try {
+      const parsed = JSON.parse(errorText) as { error?: { message?: string }; message?: string };
+      errorDetail = parsed.error?.message || parsed.message || '';
+    } catch {
+      errorDetail = errorText.slice(0, 200);
+    }
+
+    if (creditsRes.status === 401 || creditsRes.status === 403) {
+      throw new Error(errorDetail ? `CommandCode API Key 无效或无权读取额度: ${errorDetail}` : 'CommandCode API Key 无效或无权读取额度');
+    }
+    if (creditsRes.status === 429) {
+      throw new Error(errorDetail ? `查询 CommandCode 额度请求过于频繁: ${errorDetail}` : '查询 CommandCode 额度请求过于频繁，请稍后重试');
+    }
+    throw new Error(`上游返回 HTTP ${creditsRes.status}${errorDetail ? `: ${errorDetail}` : ''}`);
+  }
+
+  const creditsRaw = await creditsRes.json().catch(() => {
+    subController.abort();
+    throw new Error('CommandCode 额度接口返回了无效的 JSON 响应');
+  });
+
+  // Give subscriptions up to 3s grace after credits completes; never fail overall lookup on it.
+  let graceTimer: ReturnType<typeof setTimeout> | undefined;
+  const subscriptionRaw = await Promise.race([
+    subPromise,
+    new Promise<null>((resolve) => {
+      graceTimer = setTimeout(() => {
+        subController.abort();
+        resolve(null);
+      }, 3_000);
+    }),
+  ]);
+  if (graceTimer) clearTimeout(graceTimer);
+
+  return parseCommandCodeQuotaPayload(
+    ctx.channelName,
+    ctx.builtinProvider,
+    creditsRaw,
+    subscriptionRaw,
+    Date.now(),
+  );
+}
+
 const QUOTA_ADAPTERS: Record<string, ProviderQuotaFetcher> = {
   vercel: fetchVercelAiGatewayQuota,
-  'deepseek-openai': fetchDeepSeekBalanceQuota,
-  'deepseek-anthropic': fetchDeepSeekBalanceQuota,
+  deepseek: fetchDeepSeekBalanceQuota,
+  commandcode: fetchCommandCodeQuota,
 };
 
 export function clearProviderQuotaCache(channelName?: string): void {

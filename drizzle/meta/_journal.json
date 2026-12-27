@@ -99,6 +99,13 @@
       "when": 1798372815465,
       "tag": "0013_provider_builtin_channel",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1798381362177,
+      "tag": "0014_provider_multi_protocol_endpoints",
+      "breakpoints": true
     }
   ]
 }

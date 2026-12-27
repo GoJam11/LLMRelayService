@@ -184,11 +184,35 @@ export const MANAGEMENT_COMPONENT_SCHEMAS: Record<string, JsonSchema> = {
       },
     },
   },
+  ProviderProtocolEndpoint: {
+    type: 'object',
+    properties: {
+      type: { type: 'string', enum: ['openai', 'anthropic'] },
+      targetBaseUrl: { type: 'string', description: 'Protocol-specific upstream base URL (may use a distinct host/port).' },
+      authHeader: { type: 'string', enum: ['authorization', 'x-api-key'] },
+    },
+    required: ['type', 'targetBaseUrl'],
+  },
+  BuiltinProviderEndpoint: {
+    type: 'object',
+    properties: {
+      type: { type: 'string', enum: ['openai', 'anthropic'] },
+      baseUrl: { type: 'string' },
+      matchBaseUrls: { type: 'array', items: { type: 'string' } },
+      defaultAuthHeader: { type: 'string', enum: ['authorization', 'x-api-key'] },
+    },
+    required: ['type', 'baseUrl', 'defaultAuthHeader'],
+  },
   ModelConfig: {
     type: 'object',
     properties: {
       model: { type: 'string', description: 'Upstream model identifier.' },
       context: { type: 'integer', minimum: 1, description: 'Optional context window size in tokens.' },
+      protocols: {
+        type: 'array',
+        items: { type: 'string', enum: ['openai', 'anthropic'] },
+        description: 'Optional protocol restriction for this model; omit to expose on all enabled channel endpoints.',
+      },
     },
     required: ['model'],
     additionalProperties: true,
@@ -215,8 +239,12 @@ export const MANAGEMENT_COMPONENT_SCHEMAS: Record<string, JsonSchema> = {
         },
         required: ['quota'],
       },
+      endpoints: {
+        type: 'array',
+        items: ref('BuiltinProviderEndpoint'),
+      },
     },
-    required: ['id', 'label', 'type', 'baseUrl', 'suggestedName', 'defaultAuthHeader', 'capabilities'],
+    required: ['id', 'label', 'type', 'baseUrl', 'suggestedName', 'defaultAuthHeader', 'capabilities', 'endpoints'],
   },
   ProviderQuotaWindow: {
     type: 'object',
@@ -259,6 +287,7 @@ export const MANAGEMENT_COMPONENT_SCHEMAS: Record<string, JsonSchema> = {
       },
       balance: { type: ['number', 'null'] },
       totalUsed: { type: ['number', 'null'] },
+      planName: { type: 'string', description: 'Resolved subscription plan display name (e.g. "Go", "Pro").' },
       isAvailable: {
         type: 'boolean',
         description: 'Whether the upstream account currently has available balance.',
@@ -296,6 +325,11 @@ export const MANAGEMENT_COMPONENT_SCHEMAS: Record<string, JsonSchema> = {
       },
       type: { type: 'string', enum: ['openai', 'anthropic'] },
       targetBaseUrl: { type: 'string', description: 'OpenAI-compatible URLs usually include /v1; Anthropic-compatible may omit /v1.' },
+      endpoints: {
+        type: 'array',
+        items: ref('ProviderProtocolEndpoint'),
+        description: 'All protocol endpoints enabled on this channel (supports multi-protocol channels with distinct URLs/ports and auth headers).',
+      },
       systemPrompt: { type: ['string', 'null'] },
       priority: { type: 'integer', description: 'Higher values are selected first during auto-routing.' },
       enabled: { type: 'boolean' },
@@ -331,7 +365,12 @@ export const MANAGEMENT_COMPONENT_SCHEMAS: Record<string, JsonSchema> = {
         description: 'Optional built-in provider ID (e.g. "vercel"). When set, type and targetBaseUrl default to the registry values and are locked.',
       },
       type: { type: 'string', enum: ['openai', 'anthropic'], default: 'openai' },
-      targetBaseUrl: { type: 'string', description: 'Upstream base URL (include /v1 for OpenAI-compatible channels). Optional when builtinProvider is provided.' },
+      targetBaseUrl: { type: 'string', description: 'Upstream base URL (include /v1 for OpenAI-compatible channels). Optional when builtinProvider or endpoints is provided.' },
+      endpoints: {
+        type: ['array', 'null'],
+        items: ref('ProviderProtocolEndpoint'),
+        description: 'Optional list of protocol endpoints for multi-protocol channels.',
+      },
       systemPrompt: { type: ['string', 'null'] },
       models: {
         type: 'array',
@@ -366,6 +405,10 @@ export const MANAGEMENT_COMPONENT_SCHEMAS: Record<string, JsonSchema> = {
       },
       type: { type: 'string', enum: ['openai', 'anthropic'] },
       targetBaseUrl: { type: 'string' },
+      endpoints: {
+        type: ['array', 'null'],
+        items: ref('ProviderProtocolEndpoint'),
+      },
       systemPrompt: { type: ['string', 'null'] },
       models: {
         type: ['array', 'null'],
@@ -398,6 +441,7 @@ export const MANAGEMENT_COMPONENT_SCHEMAS: Record<string, JsonSchema> = {
     type: 'object',
     properties: {
       model: { type: 'string', description: 'Optional model ID to test; defaults to the first configured model.' },
+      type: { type: 'string', enum: ['openai', 'anthropic'], description: 'Optional protocol to test when the channel exposes multiple endpoints.' },
     },
   },
   ProviderTestResult: {
@@ -1017,7 +1061,7 @@ export const MANAGEMENT_OPERATIONS = [
     method: 'GET',
     path: '/providers/:channelName/quota',
     summary: 'Fetch remaining quota for a built-in provider',
-    description: 'Query live remaining credits, balance breakdowns, and quota windows (e.g. Vercel AI Gateway 5h rolling window / monthly Token Pass, DeepSeek official CNY/USD balance) for supported built-in providers (vercel, deepseek-openai, deepseek-anthropic).',
+    description: 'Query live remaining credits, balance breakdowns, and quota windows (e.g. Vercel AI Gateway 5h/monthly, CommandCode 5h/weekly/monthly, DeepSeek official CNY/USD balance) for supported built-in providers (vercel, commandcode, deepseek).',
     auth: true,
     pathParams: [
       { name: 'channelName', description: 'Channel identifier.', required: true, schema: { type: 'string' } },

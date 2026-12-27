@@ -843,9 +843,10 @@ export function registerConsoleRoutes(app: Hono<any>): void {
       return c.json({ error: '未授权' }, 401);
     }
 
-    // 请求体可选，只用来指定测试哪个模型
-    const body = await c.req.json<{ model?: string }>().catch(() => ({} as { model?: string }));
-    const result = await testProviderConnectivity(c.req.param('channelName'), body.model);
+    // 请求体可选，用来指定测试哪个模型或协议
+    const body = await c.req.json<{ model?: string; type?: 'openai' | 'anthropic' }>().catch(() => ({} as { model?: string; type?: 'openai' | 'anthropic' }));
+    const requestedType = body.type === 'openai' || body.type === 'anthropic' ? body.type : undefined;
+    const result = await testProviderConnectivity(c.req.param('channelName'), body.model, requestedType);
     return c.json(result.body as object, result.status);
   });
 

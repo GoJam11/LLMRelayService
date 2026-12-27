@@ -675,8 +675,13 @@ export default {
     quotaNoWindows: "No periodic quota windows for this account (pay-as-you-go balance only).",
     quotaNoAuthHint: "Configure and save credentials to view remaining quota.",
     quotaInline5h: "5h",
+    quotaInlineWeekly: "Wk",
     quotaInlineMonthly: "Mo",
     quotaInlineBalance: "Bal",
+    quotaPlanLabel: "Plan",
+    protocolsEndpointsLabel: "Protocols & Endpoints",
+    protocolsEndpointsHint: "A single channel can enable multiple protocols with independent URLs/ports and auth headers while sharing one credential and quota.",
+    protocolEnableHint: "Keep at least one protocol enabled",
   },
 
   // ── Routes Page ──

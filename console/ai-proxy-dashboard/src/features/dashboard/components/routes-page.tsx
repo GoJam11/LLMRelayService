@@ -140,16 +140,32 @@ function sortProvidersByRoutingPriority(providers: ProviderInfo[]): ProviderInfo
   })
 }
 
+function getProviderTypes(provider: ProviderInfo): Array<ProviderInfo["type"]> {
+  if (provider.endpoints && provider.endpoints.length > 0) {
+    const types: Array<ProviderInfo["type"]> = []
+    for (const ep of provider.endpoints) {
+      if (!types.includes(ep.type)) types.push(ep.type)
+    }
+    return types
+  }
+  return [provider.type]
+}
+
+function modelSupportsType(model: ProviderInfo["models"][number] | undefined, type: ProviderInfo["type"]): boolean {
+  if (!model?.protocols || model.protocols.length === 0) return true
+  return model.protocols.includes(type)
+}
+
 function getModelRoutes(providers: ProviderInfo[], model: string, expectedType: ProviderInfo["type"], source: RouteMapRoute["source"] = "model"): RouteMapRoute[] {
   return sortProvidersByRoutingPriority(providers)
     .filter((provider) => provider.enabled)
     .filter((provider) => provider.routingVisibility === "direct")
-    .filter((provider) => provider.type === expectedType)
-    .filter((provider) => provider.models.some((candidate) => candidate.model === model))
+    .filter((provider) => getProviderTypes(provider).includes(expectedType))
+    .filter((provider) => provider.models.some((candidate) => candidate.model === model && modelSupportsType(candidate, expectedType)))
     .map((provider) => ({
-      key: `${source}:${provider.channelName}:${model}`,
+      key: `${source}:${provider.channelName}:${expectedType}:${model}`,
       provider: provider.channelName,
-      type: provider.type,
+      type: expectedType,
       model,
       source,
       modelKnown: true,
@@ -160,20 +176,25 @@ function getAliasTargets(alias: ModelAlias): Array<{ provider: string; model: st
   return alias.targets?.length ? alias.targets : [{ provider: alias.provider, model: alias.model }]
 }
 
-function getAliasRoute(alias: ModelAlias, providers: ProviderInfo[], source: RouteMapRoute["source"] = "alias", target = getAliasTargets(alias)[0]!): RouteMapRoute {
+function getAliasRoutesForTarget(alias: ModelAlias, providers: ProviderInfo[], source: RouteMapRoute["source"], target: { provider: string; model: string }): RouteMapRoute[] {
   const provider = providers.find((candidate) => getProviderRef(candidate) === target.provider || candidate.channelName === target.provider)
-  return {
-    key: `${source}:${alias.alias}:${provider?.channelName ?? target.provider}:${target.model}`,
+  const matchedModel = provider?.models.find((candidate) => candidate.model === target.model)
+  const types = provider
+    ? getProviderTypes(provider).filter((type) => modelSupportsType(matchedModel, type))
+    : (["openai"] as Array<ProviderInfo["type"]>)
+  const effectiveTypes = types.length > 0 ? types : [provider?.type ?? "openai"]
+  return effectiveTypes.map((type) => ({
+    key: `${source}:${alias.alias}:${provider?.channelName ?? target.provider}:${type}:${target.model}`,
     provider: provider?.channelName ?? target.provider,
-    type: provider?.type ?? "openai",
+    type,
     model: target.model,
     source,
-    modelKnown: provider?.models.some((candidate) => candidate.model === target.model) ?? false,
-  }
+    modelKnown: matchedModel != null,
+  }))
 }
 
 function getAliasRoutes(alias: ModelAlias, providers: ProviderInfo[], source: RouteMapRoute["source"] = "alias"): RouteMapRoute[] {
-  return getAliasTargets(alias).map((target) => getAliasRoute(alias, providers, source, target))
+  return getAliasTargets(alias).flatMap((target) => getAliasRoutesForTarget(alias, providers, source, target))
 }
 
 function isAliasRoutable(alias: ModelAlias, providers: ProviderInfo[]): boolean {
@@ -200,12 +221,18 @@ function resolveFallbackTarget(target: string, aliases: ModelAlias[], providers:
   const providerRef = target.slice(0, separatorIndex).trim()
   const model = target.slice(separatorIndex + 1).trim()
   const provider = providers.find((candidate) => getProviderRef(candidate) === providerRef || candidate.channelName === providerRef)
-  if (!provider?.enabled || provider.type !== expectedType || !provider.models.some((candidate) => candidate.model === model)) return []
+  if (
+    !provider?.enabled ||
+    !getProviderTypes(provider).includes(expectedType) ||
+    !provider.models.some((candidate) => candidate.model === model && modelSupportsType(candidate, expectedType))
+  ) {
+    return []
+  }
 
   return [{
-    key: `custom:${provider.channelName}:${model}`,
+    key: `custom:${provider.channelName}:${expectedType}:${model}`,
     provider: provider.channelName,
-    type: provider.type,
+    type: expectedType,
     model,
     source: "custom",
     modelKnown: true,
@@ -223,7 +250,12 @@ function buildRouteMapEntries(
   const directEnabledProviders = enabledProviders.filter((candidate) => candidate.routingVisibility === "direct")
 
   for (const provider of directEnabledProviders) {
-    for (const model of provider.models) allRequestModels.set(`${provider.type}:${model.model}`, { model: model.model, type: provider.type })
+    for (const type of getProviderTypes(provider)) {
+      for (const model of provider.models) {
+        if (!modelSupportsType(model, type)) continue
+        allRequestModels.set(`${type}:${model.model}`, { model: model.model, type })
+      }
+    }
   }
   for (const alias of routableAliases) {
     for (const route of getAliasRoutes(alias, providers)) {
@@ -233,14 +265,20 @@ function buildRouteMapEntries(
 
   const enabledAliasesByName = new Map(routableAliases.map((alias) => [alias.alias, alias]))
   const customFallbacksByModel = new Map(policy?.customModelFallbacks.map((rule) => [rule.model, rule.fallbacks]) ?? [])
-  const anyModelRoutes = sortProvidersByRoutingPriority(directEnabledProviders).flatMap((provider) => provider.models.map((model) => ({
-    key: `any_model:${provider.channelName}:${model.model}`,
-    provider: provider.channelName,
-    type: provider.type,
-    model: model.model,
-    source: "any_model" as const,
-    modelKnown: true,
-  })))
+  const anyModelRoutes = sortProvidersByRoutingPriority(directEnabledProviders).flatMap((provider) =>
+    getProviderTypes(provider).flatMap((type) =>
+      provider.models
+        .filter((model) => modelSupportsType(model, type))
+        .map((model) => ({
+          key: `any_model:${provider.channelName}:${type}:${model.model}`,
+          provider: provider.channelName,
+          type,
+          model: model.model,
+          source: "any_model" as const,
+          modelKnown: true,
+        })),
+    ),
+  )
 
   return Array.from(allRequestModels.values()).sort((a, b) => {
     const modelSort = a.model.localeCompare(b.model)

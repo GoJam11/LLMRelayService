@@ -36,6 +36,13 @@
       "when": 1798372777903,
       "tag": "0004_provider_builtin_channel",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "6",
+      "when": 1798381362569,
+      "tag": "0005_provider_multi_protocol_endpoints",
+      "breakpoints": true
     }
   ]
 }
