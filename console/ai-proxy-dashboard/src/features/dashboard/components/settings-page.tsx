@@ -7,15 +7,19 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
+import { Switch } from "@/components/ui/switch"
 import { cn } from "@/lib/utils"
 import {
+  fetchGatewayCorsSettings,
   fetchGatewayTimeoutSettings,
   fetchRequestDetailStorageSettings,
   pruneRequestDetails,
+  updateGatewayCorsSettings,
   updateGatewayTimeoutSettings,
   updateRequestDetailStorageSettings,
 } from "@/features/dashboard/api"
 import type {
+  GatewayCorsSettingsPayload,
   GatewayTimeoutSettingsPayload,
   RequestDetailStorageLimit,
   RequestDetailStorageSettingsPayload,
@@ -141,24 +145,35 @@ function SettingRow({
   )
 }
 
-function ReadOnlyRow({
-  label,
-  desc,
-  children,
-}: {
-  label: React.ReactNode
-  desc: string
-  children: React.ReactNode
-}) {
-  return (
-    <div className="flex items-center justify-between gap-4 rounded-xl border border-border p-4">
-      <div className="min-w-0">
-        <div className="text-[13.5px] font-semibold text-foreground">{label}</div>
-        <div className="mt-0.5 text-[11.5px] text-muted-foreground">{desc}</div>
-      </div>
-      <div className="shrink-0">{children}</div>
-    </div>
-  )
+function parseMaxRecords(
+  value: string,
+  label: string,
+  limit: RequestDetailStorageLimit,
+  t: (key: string, options?: Record<string, unknown>) => string,
+): number {
+  const trimmed = value.trim()
+  if (!trimmed) throw new Error(t("settings.validationRequired", { label }))
+  const parsed = Number(trimmed)
+  if (!Number.isFinite(parsed) || !Number.isInteger(parsed) || parsed < 0) {
+    throw new Error(
+      t("settings.maxRecordsValidationRange", {
+        label,
+        min: limit.minPositiveRecords.toLocaleString(),
+        max: limit.maxRecords.toLocaleString(),
+      }),
+    )
+  }
+  if (parsed === 0) return 0
+  if (parsed < limit.minPositiveRecords || parsed > limit.maxRecords) {
+    throw new Error(
+      t("settings.maxRecordsValidationRange", {
+        label,
+        min: limit.minPositiveRecords.toLocaleString(),
+        max: limit.maxRecords.toLocaleString(),
+      }),
+    )
+  }
+  return parsed
 }
 
 function SectionTitle({ children }: { children: React.ReactNode }) {
@@ -218,7 +233,11 @@ export function SettingsPage({ onUnauthorized }: { onUnauthorized: () => void })
   const { t } = useTranslation()
   const [settings, setSettings] = useState<GatewayTimeoutSettingsPayload | null>(null)
   const [storageSettings, setStorageSettings] = useState<RequestDetailStorageSettingsPayload | null>(null)
+  const [corsSettings, setCorsSettings] = useState<GatewayCorsSettingsPayload | null>(null)
   const [maxDetailGb, setMaxDetailGb] = useState("10")
+  const [maxRecordsDraft, setMaxRecordsDraft] = useState("50000")
+  const [corsEnabled, setCorsEnabled] = useState(true)
+  const [corsAllowOrigin, setCorsAllowOrigin] = useState("*")
   const [pruneDialogOpen, setPruneDialogOpen] = useState(false)
   const [pruning, setPruning] = useState(false)
   const [form, setForm] = useState<TimeoutFormState>({
@@ -256,14 +275,19 @@ export function SettingsPage({ onUnauthorized }: { onUnauthorized: () => void })
   const loadSettings = async () => {
     setLoading(true)
     try {
-      const [data, storageData] = await Promise.all([
+      const [data, storageData, corsData] = await Promise.all([
         fetchGatewayTimeoutSettings(),
         fetchRequestDetailStorageSettings(),
+        fetchGatewayCorsSettings(),
       ])
       setSettings(data)
       setForm(toForm(data))
       setStorageSettings(storageData)
       setMaxDetailGb(bytesToGbText(storageData.maxDetailBytes))
+      setMaxRecordsDraft(String(storageData.maxRecords))
+      setCorsSettings(corsData)
+      setCorsEnabled(corsData.enabled)
+      setCorsAllowOrigin(corsData.allowOrigin)
       setError("")
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)
@@ -278,7 +302,7 @@ export function SettingsPage({ onUnauthorized }: { onUnauthorized: () => void })
     void loadSettings()
   }, [])
 
-  const canSubmit = settings !== null && storageSettings !== null && !saving
+  const canSubmit = settings !== null && storageSettings !== null && corsSettings !== null && !saving
 
   const restoreDefaults = () => {
     if (!settings) return
@@ -290,11 +314,16 @@ export function SettingsPage({ onUnauthorized }: { onUnauthorized: () => void })
     })
     if (storageSettings) {
       setMaxDetailGb(bytesToGbText(storageSettings.defaults.maxDetailBytes))
+      setMaxRecordsDraft(String(storageSettings.defaults.maxRecords))
+    }
+    if (corsSettings) {
+      setCorsEnabled(corsSettings.defaults.enabled)
+      setCorsAllowOrigin(corsSettings.defaults.allowOrigin)
     }
   }
 
   const handleSave = async () => {
-    if (!settings || !storageSettings) return
+    if (!settings || !storageSettings || !corsSettings) return
     try {
       setSaving(true)
       const timeoutPayload = {
@@ -309,14 +338,35 @@ export function SettingsPage({ onUnauthorized }: { onUnauthorized: () => void })
         storageSettings.limits,
         t,
       )
-      const [next, nextStorage] = await Promise.all([
+      const nextMaxRecords = parseMaxRecords(
+        maxRecordsDraft,
+        t("settings.maxRecordsLabel"),
+        storageSettings.limits,
+        t,
+      )
+      const trimmedOrigin = corsAllowOrigin.trim()
+      if (corsEnabled && !trimmedOrigin) {
+        throw new Error(t("settings.corsOriginRequired"))
+      }
+      const [next, nextStorage, nextCors] = await Promise.all([
         updateGatewayTimeoutSettings(timeoutPayload),
-        updateRequestDetailStorageSettings({ maxDetailBytes: nextMaxDetailBytes }),
+        updateRequestDetailStorageSettings({
+          maxDetailBytes: nextMaxDetailBytes,
+          maxRecords: nextMaxRecords,
+        }),
+        updateGatewayCorsSettings({
+          enabled: corsEnabled,
+          allowOrigin: trimmedOrigin || "*",
+        }),
       ])
       setSettings(next)
       setForm(toForm(next))
       setStorageSettings(nextStorage)
       setMaxDetailGb(bytesToGbText(nextStorage.maxDetailBytes))
+      setMaxRecordsDraft(String(nextStorage.maxRecords))
+      setCorsSettings(nextCors)
+      setCorsEnabled(nextCors.enabled)
+      setCorsAllowOrigin(nextCors.allowOrigin)
       setError("")
       setFeedback(t("settings.saved"))
       window.setTimeout(() => setFeedback(""), 1800)
@@ -336,14 +386,27 @@ export function SettingsPage({ onUnauthorized }: { onUnauthorized: () => void })
       setPruneDialogOpen(false)
       setStorageSettings((prev) => (prev ? { ...prev, usage: result.usage } : prev))
       setError("")
-      setFeedback(
-        result.prunedRows > 0
-          ? t("settings.pruneDetailsDone", {
-              count: result.prunedRows,
-              freed: formatBytes(result.freedBytes),
-            })
-          : t("settings.pruneDetailsNoop"),
-      )
+      const deleted = result.deletedRecords ?? 0
+      if (deleted > 0 && result.prunedRows > 0) {
+        setFeedback(
+          t("settings.pruneDetailsAndRecordsDone", {
+            deleted,
+            count: result.prunedRows,
+            freed: formatBytes(result.freedBytes),
+          }),
+        )
+      } else if (deleted > 0) {
+        setFeedback(t("settings.pruneRecordsOnlyDone", { deleted }))
+      } else if (result.prunedRows > 0) {
+        setFeedback(
+          t("settings.pruneDetailsDone", {
+            count: result.prunedRows,
+            freed: formatBytes(result.freedBytes),
+          }),
+        )
+      } else {
+        setFeedback(t("settings.pruneDetailsNoop"))
+      }
       window.setTimeout(() => setFeedback(""), 2800)
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)
@@ -356,8 +419,6 @@ export function SettingsPage({ onUnauthorized }: { onUnauthorized: () => void })
 
   const fieldDesc = (defaultMs: number, limit: TimeoutLimit) =>
     `${t("settings.defaultValue", { value: secondsText(defaultMs) })} · ${t("settings.rangeHint", { min: secondsText(limit.minMs), max: secondsText(limit.maxMs) })}`
-
-  const runtime = settings?.runtime
 
   return (
     <div className="flex flex-col gap-6">
@@ -533,7 +594,10 @@ export function SettingsPage({ onUnauthorized }: { onUnauthorized: () => void })
                           type="button"
                           size="sm"
                           variant="outline"
-                          disabled={pruning || storageSettings.maxDetailBytes <= 0}
+                          disabled={
+                            pruning
+                            || (storageSettings.maxDetailBytes <= 0 && storageSettings.maxRecords <= 0)
+                          }
                           onClick={() => setPruneDialogOpen(true)}
                         >
                           {pruning ? (
@@ -544,65 +608,82 @@ export function SettingsPage({ onUnauthorized }: { onUnauthorized: () => void })
                           {pruning ? t("settings.pruningDetails") : t("settings.pruneDetailsButton")}
                         </Button>
                       </div>
+
+                      <div className="flex items-center justify-between gap-4 rounded-xl border border-border p-4">
+                        <div className="min-w-0">
+                          <div className="text-[13.5px] font-semibold text-foreground">
+                            {t("settings.maxRecordsLabel")}
+                          </div>
+                          <div className="mt-0.5 text-[11.5px] text-muted-foreground">
+                            {t("settings.maxRecordsDesc", {
+                              defaultCount: storageSettings.defaults.maxRecords.toLocaleString(),
+                              minCount: storageSettings.limits.minPositiveRecords.toLocaleString(),
+                              maxCount: storageSettings.limits.maxRecords.toLocaleString(),
+                            })}
+                          </div>
+                        </div>
+                        <div className="relative w-[152px] shrink-0">
+                          <Input
+                            type="number"
+                            min="0"
+                            max={storageSettings.limits.maxRecords}
+                            step="100"
+                            value={maxRecordsDraft}
+                            onChange={(event) => setMaxRecordsDraft(event.target.value)}
+                            className="pr-10 font-mono tabular-nums"
+                          />
+                          <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-xs text-muted-foreground">
+                            {t("settings.maxRecordsUnit")}
+                          </span>
+                        </div>
+                      </div>
                     </>
                   ) : null}
-
-                  <ReadOnlyRow
-                    label={
-                      <span className="inline-flex items-center gap-2">
-                        {t("settings.maxRecordsLabel")}
-                        <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
-                          {t("settings.readOnlyBadge")}
-                        </span>
-                      </span> as unknown as string
-                    }
-                    desc={t("settings.maxRecordsDesc")}
-                  >
-                    <span className="rounded-lg border border-border px-3.5 py-2 font-mono text-[13px] tabular-nums text-foreground">
-                      {runtime ? String(runtime.retentionMaxRecords) : "—"}
-                    </span>
-                  </ReadOnlyRow>
                 </div>
               </div>
 
-              {/* CORS (read-only) */}
+              {/* CORS */}
               <div
                 ref={(el) => {
                   sectionRefs.current.cors = el
                 }}
                 className="scroll-mt-4"
               >
-                <div className="flex items-center gap-2">
-                  <SectionTitle>{t("settings.corsTitle")}</SectionTitle>
-                  <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
-                    {t("settings.readOnlyBadge")}
-                  </span>
+                <SectionTitle>{t("settings.corsTitle")}</SectionTitle>
+                <div className="mt-4 grid gap-3.5">
+                  <div className="flex items-center justify-between gap-4 rounded-xl border border-border p-4">
+                    <div className="min-w-0">
+                      <div className="text-[13.5px] font-semibold text-foreground">
+                        {t("settings.corsEnabledLabel")}
+                      </div>
+                      <div className="mt-0.5 text-[11.5px] text-muted-foreground">
+                        {t("settings.corsEnabledDesc")}
+                      </div>
+                    </div>
+                    <Switch
+                      checked={corsEnabled}
+                      onCheckedChange={setCorsEnabled}
+                      aria-label={t("settings.corsEnabledLabel")}
+                    />
+                  </div>
+                  <div className="flex flex-col gap-2.5 rounded-xl border border-border p-4">
+                    <div className="min-w-0">
+                      <div className="text-[13.5px] font-semibold text-foreground">
+                        {t("settings.corsOriginLabel")}
+                      </div>
+                      <div className="mt-0.5 text-[11.5px] text-muted-foreground">
+                        {t("settings.corsOriginDesc")}
+                      </div>
+                    </div>
+                    <Input
+                      value={corsAllowOrigin}
+                      disabled={!corsEnabled}
+                      placeholder={t("settings.corsOriginPlaceholder")}
+                      onChange={(event) => setCorsAllowOrigin(event.target.value)}
+                      className="font-mono text-xs"
+                    />
+                  </div>
                 </div>
-                <div className="mt-4 grid gap-3.5 md:grid-cols-2">
-                  <ReadOnlyRow label={t("settings.corsOriginLabel")} desc={t("settings.corsOriginDesc")}>
-                    <span className="rounded-lg border border-border px-3.5 py-2 font-mono text-[13px] text-foreground">
-                      {runtime?.corsAllowOrigin ?? "*"}
-                    </span>
-                  </ReadOnlyRow>
-                  <ReadOnlyRow label={t("settings.corsEnabledLabel")} desc={t("settings.corsEnabledDesc")}>
-                    <span
-                      role="img"
-                      aria-label={runtime?.corsEnabled !== false ? "on" : "off"}
-                      className={cn(
-                        "relative inline-block h-6 w-[42px] rounded-full",
-                        runtime?.corsEnabled !== false ? "bg-primary" : "bg-muted",
-                      )}
-                    >
-                      <span
-                        className={cn(
-                          "absolute top-[3px] h-[18px] w-[18px] rounded-full bg-white transition-all",
-                          runtime?.corsEnabled !== false ? "right-[3px]" : "left-[3px]",
-                        )}
-                      />
-                    </span>
-                  </ReadOnlyRow>
-                </div>
-                <p className="mt-2 text-[11.5px] text-muted-foreground">{t("settings.readOnlyHint")}</p>
               </div>
 
               {/* Design System & Guidelines link */}
@@ -646,6 +727,10 @@ export function SettingsPage({ onUnauthorized }: { onUnauthorized: () => void })
         onOpenChange={setPruneDialogOpen}
         title={t("settings.pruneDetailsConfirmTitle")}
         description={t("settings.pruneDetailsConfirmDesc", {
+          maxRecords:
+            storageSettings && storageSettings.maxRecords > 0
+              ? `${storageSettings.maxRecords.toLocaleString()} ${t("settings.maxRecordsUnit")}`
+              : t("settings.detailStorageUnlimited"),
           limit:
             storageSettings && storageSettings.maxDetailBytes > 0
               ? formatBytes(storageSettings.maxDetailBytes)

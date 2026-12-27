@@ -11,7 +11,7 @@ import { elapsedPerfMs, getMaxPerfPhase, nowPerfMs, shouldLogBackgroundPerf } fr
 import { recordBackgroundPerfSample } from './perf-monitor';
 import { getModelOverrideKey, listModelMetadataOverrides, type ModelMetadataOverride } from './model-metadata-overrides';
 import { usdCostToChargeMicrousd } from './api-key-quota';
-import { getRequestDetailStorageSettings, type RequestDetailStorageUsage } from './gateway-request-detail-storage';
+import { getCachedMaxDebugRecords, getRequestDetailStorageSettings, type RequestDetailStorageUsage } from './gateway-request-detail-storage';
 
 export type UpstreamTypeForConsole = 'anthropic' | 'openai';
 
@@ -365,11 +365,9 @@ export interface ConsoleUsageStatsPayload {
   timeseries: ConsoleUsageTimeSeriesPoint[];
 }
 
-const MAX_DEBUG_RECORDS = Math.max(200, Number.parseInt(process.env.DEBUG_DB_MAX_RECORDS || '50000', 10) || 50000);
-
-/** Effective max retained request records (env DEBUG_DB_MAX_RECORDS, default 50000). Read-only at runtime. */
+/** Effective max retained request records (DB-backed via gateway_settings, env DEBUG_DB_MAX_RECORDS fallback). */
 export function getMaxDebugRecords(): number {
-  return MAX_DEBUG_RECORDS;
+  return getCachedMaxDebugRecords();
 }
 
 const db = createDbClient();
@@ -737,7 +735,7 @@ function usageAccumulatorToOverview(accumulator: UsageAccumulator): ConsoleOverv
     avg_duration_ms: roundAverage(accumulator.duration_total, accumulator.duration_count),
     avg_generation_ms: roundAverage(accumulator.generation_total, accumulator.generation_count),
     storage_backend: 'postgresql',
-    retention_max_records: MAX_DEBUG_RECORDS,
+    retention_max_records: getMaxDebugRecords(),
   };
 }
 
@@ -1673,19 +1671,36 @@ export async function pruneOldRequestDetails(options?: {
   }
 }
 
+export async function pruneOldRequestRecords(options?: {
+  maxRecordsOverride?: number;
+}): Promise<{ deletedRows: number }> {
+  const maxRecords = options?.maxRecordsOverride !== undefined
+    ? options.maxRecordsOverride
+    : (await getRequestDetailStorageSettings()).maxRecords;
+
+  if (maxRecords <= 0) {
+    return { deletedRows: 0 };
+  }
+
+  const retainedRequestIds = db.select({ requestId: consoleRequests.requestId })
+    .from(consoleRequests)
+    .orderBy(desc(consoleRequests.createdAt))
+    .limit(maxRecords);
+
+  const deleted = await db.delete(consoleRequests)
+    .where(notInArray(consoleRequests.requestId, retainedRequestIds))
+    .returning({ requestId: consoleRequests.requestId });
+
+  return { deletedRows: deleted.length };
+}
+
 async function cleanupOldRows(): Promise<void> {
   const now = Date.now();
   if (now - lastCleanupAt < CLEANUP_INTERVAL_MS || cleanupRunning) return;
 
   cleanupRunning = true;
   try {
-    const retainedRequestIds = db.select({ requestId: consoleRequests.requestId })
-      .from(consoleRequests)
-      .orderBy(desc(consoleRequests.createdAt))
-      .limit(MAX_DEBUG_RECORDS);
-
-    await db.delete(consoleRequests)
-      .where(notInArray(consoleRequests.requestId, retainedRequestIds));
+    await pruneOldRequestRecords();
     await pruneOldRequestDetails();
     lastCleanupAt = Date.now();
   } finally {

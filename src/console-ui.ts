@@ -4,7 +4,7 @@ import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { existsSync, statSync } from 'node:fs';
 import { extname, resolve } from 'node:path';
 import { createProvider, deleteProvider, ensureProviderConfigsLoaded, getProviderInfo, getProviders, refreshRoutingConfigCache, resolveRoute, toggleProvider, updateProvider } from './config';
-import { getConsoleRequest, listConsoleRequests, getProviderHealthStatuses, getConsoleUsageStats, getConsoleFilterOptions, getMaxDebugRecords, getRequestDetailStorageUsage, pruneOldRequestDetails, type RequestSortKey, type SortDirection } from './console-store';
+import { getConsoleRequest, listConsoleRequests, getProviderHealthStatuses, getConsoleUsageStats, getConsoleFilterOptions, getMaxDebugRecords, getRequestDetailStorageUsage, pruneOldRequestDetails, pruneOldRequestRecords, type RequestSortKey, type SortDirection } from './console-store';
 import { createManagedApiKey, deleteManagedApiKey, getManagedApiKey, listManagedApiKeys, renameManagedApiKey, setApiKeyAllowedModels, setApiKeyCostQuota } from './api-keys';
 import { parseApiKeyCostQuotaLimit } from './api-key-quota';
 import { createModelAlias, deleteModelAlias, listModelAliases, toggleModelAlias, updateModelAlias } from './console-model-alias-store';
@@ -21,6 +21,7 @@ import { listBuiltinProviders } from './builtin-providers';
 import { getGatewayTimeoutSettings, updateGatewayTimeoutSettings } from './gateway-timeouts';
 import { getGatewayFailoverPolicy, updateGatewayFailoverPolicy } from './gateway-failover';
 import { getRequestDetailStorageSettings, updateRequestDetailStorageSettings } from './gateway-request-detail-storage';
+import { getCachedGatewayCorsSettings, getGatewayCorsSettings, updateGatewayCorsSettings } from './gateway-cors';
 
 const CONSOLE_COOKIE_NAME = 'CONSOLE_COOKIE_NAME';
 const CONSOLE_UI_DIST_DIR = resolve(import.meta.dir, '..', 'dist', 'frontend');
@@ -464,13 +465,18 @@ export function registerConsoleRoutes(app: Hono<any>): void {
     return c.json({ ok: true, ...options });
   });
 
-  // Read-only runtime info shown on the 配置 page alongside editable timeouts.
-  // Record retention is env-configured (DEBUG_DB_MAX_RECORDS); CORS is built-in (origin '*', always on).
-  const buildSettingsRuntimeInfo = () => ({
-    retentionMaxRecords: getMaxDebugRecords(),
-    corsAllowOrigin: '*',
-    corsEnabled: true,
-  });
+  // Live runtime snapshot returned alongside timeouts (values are DB-backed with env fallbacks).
+  const buildSettingsRuntimeInfo = async () => {
+    const [storage, cors] = await Promise.all([
+      getRequestDetailStorageSettings(),
+      getGatewayCorsSettings(),
+    ]);
+    return {
+      retentionMaxRecords: storage.maxRecords,
+      corsAllowOrigin: cors.allowOrigin,
+      corsEnabled: cors.enabled,
+    };
+  };
 
   app.get('/__console/api/settings/timeouts', async (c) => {
     if (!isPasswordConfigured()) {
@@ -480,8 +486,11 @@ export function registerConsoleRoutes(app: Hono<any>): void {
       return c.json({ error: '未授权' }, 401);
     }
 
-    const settings = await getGatewayTimeoutSettings();
-    return c.json({ ok: true, ...settings, runtime: buildSettingsRuntimeInfo() });
+    const [settings, runtime] = await Promise.all([
+      getGatewayTimeoutSettings(),
+      buildSettingsRuntimeInfo(),
+    ]);
+    return c.json({ ok: true, ...settings, runtime });
   });
 
   app.patch('/__console/api/settings/timeouts', async (c) => {
@@ -494,8 +503,11 @@ export function registerConsoleRoutes(app: Hono<any>): void {
 
     const payload = await c.req.json().catch(() => ({}));
     try {
-      const settings = await updateGatewayTimeoutSettings(payload as any);
-      return c.json({ ok: true, ...settings, runtime: buildSettingsRuntimeInfo() });
+      const [settings, runtime] = await Promise.all([
+        updateGatewayTimeoutSettings(payload as any),
+        buildSettingsRuntimeInfo(),
+      ]);
+      return c.json({ ok: true, ...settings, runtime });
     } catch (error) {
       return c.json({ error: error instanceof Error ? error.message : String(error) }, 400);
     }
@@ -556,6 +568,11 @@ export function registerConsoleRoutes(app: Hono<any>): void {
     const payload = await c.req.json().catch(() => ({}));
     try {
       const settings = await updateRequestDetailStorageSettings(payload as any);
+      if (settings.maxRecords > 0) {
+        void pruneOldRequestRecords().catch((error) => {
+          console.warn('[CONSOLE_RECORD_PRUNE_ERR]', error);
+        });
+      }
       if (settings.maxDetailBytes > 0) {
         void pruneOldRequestDetails().catch((error) => {
           console.warn('[CONSOLE_DETAIL_PRUNE_ERR]', error);
@@ -577,9 +594,39 @@ export function registerConsoleRoutes(app: Hono<any>): void {
     }
 
     try {
+      const recordResult = await pruneOldRequestRecords();
       const result = await pruneOldRequestDetails({ drainAll: true });
       const usage = await getRequestDetailStorageUsage();
-      return c.json({ ok: true, ...result, usage });
+      return c.json({ ok: true, ...result, deletedRecords: recordResult.deletedRows, usage });
+    } catch (error) {
+      return c.json({ error: error instanceof Error ? error.message : String(error) }, 400);
+    }
+  });
+
+  app.get('/__console/api/settings/cors', async (c) => {
+    if (!isPasswordConfigured()) {
+      return c.json({ error: 'GATEWAY_API_KEY 未设置' }, 503);
+    }
+    if (!isAuthenticated(c)) {
+      return c.json({ error: '未授权' }, 401);
+    }
+
+    const settings = await getGatewayCorsSettings();
+    return c.json({ ok: true, ...settings });
+  });
+
+  app.patch('/__console/api/settings/cors', async (c) => {
+    if (!isPasswordConfigured()) {
+      return c.json({ error: 'GATEWAY_API_KEY 未设置' }, 503);
+    }
+    if (!isAuthenticated(c)) {
+      return c.json({ error: '未授权' }, 401);
+    }
+
+    const payload = await c.req.json().catch(() => ({}));
+    try {
+      const settings = await updateGatewayCorsSettings(payload as any);
+      return c.json({ ok: true, ...settings });
     } catch (error) {
       return c.json({ error: error instanceof Error ? error.message : String(error) }, 400);
     }

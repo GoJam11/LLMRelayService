@@ -83,6 +83,7 @@ Commands:
   settings timeouts [get|set] [--data <json|@file>]
   settings failover [get|set] [--data <json|@file>]
   settings storage [get|set|prune] [--data <json|@file>]
+  settings cors [get|set] [--data <json|@file>]
 
   logs list [--limit N] [--offset N] [--range 24h] [--status success|error] [--route <ch>] [--model <id>] [--search <q>]
   logs get <requestId> [--max-payload-chars N]
@@ -825,7 +826,19 @@ export async function runCli(
         return 0;
       }
 
-      throw new UsageError(`Unknown settings subcommand: ${sub ?? '(missing)'} (use timeouts, failover, or storage)`);
+      if (sub === 'cors') {
+        if (arg1 === 'set') {
+          const dataRaw = requireArg(getStringFlag(flags, 'data'), '--data');
+          const res = await client.callOperation('update_cors_settings', { body: parseJsonInput(dataRaw) });
+          out(res);
+          return 0;
+        }
+        const res = await client.callOperation('get_cors_settings');
+        out(res);
+        return 0;
+      }
+
+      throw new UsageError(`Unknown settings subcommand: ${sub ?? '(missing)'} (use timeouts, failover, storage, or cors)`);
     }
 
     // ── logs / stats / filters ──────────────────────────────────────────────

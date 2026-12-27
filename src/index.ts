@@ -452,7 +452,7 @@ async function handleProxyRequest(c: any): Promise<Response> {
   const gatewayAuth = await authenticateGateway(c.req.raw.headers, initialRoute.type);
   addPerfPhase(requestPerfPhases, 'auth_ms', elapsedPerfMs(authStart));
   if (!gatewayAuth.ok) {
-    applyCorsHeaders(gatewayAuth.response.headers);
+    applyCorsHeaders(gatewayAuth.response.headers, c.req.raw);
     emitRequestPerf(gatewayAuth.response.status);
     return gatewayAuth.response;
   }
@@ -466,7 +466,7 @@ async function handleProxyRequest(c: any): Promise<Response> {
       '此 API key 的费用额度已用完',
       `已用 $${matchedApiKey.cost_used.toFixed(6)} / 额度 $${quota.toFixed(6)}`,
     );
-    applyCorsHeaders(quotaResponse.headers);
+    applyCorsHeaders(quotaResponse.headers, c.req.raw);
     emitRequestPerf(quotaResponse.status);
     return quotaResponse;
   }
@@ -484,7 +484,7 @@ async function handleProxyRequest(c: any): Promise<Response> {
         403,
         '无法确定请求模型，此 API key 配置了模型限制',
       );
-      applyCorsHeaders(restrictedResponse.headers);
+      applyCorsHeaders(restrictedResponse.headers, c.req.raw);
       emitRequestPerf(restrictedResponse.status);
       return restrictedResponse;
     }
@@ -495,7 +495,7 @@ async function handleProxyRequest(c: any): Promise<Response> {
         403,
         `模型 '${clientRequestedModel}' 不在此 API key 的允许列表中`,
       );
-      applyCorsHeaders(restrictedResponse.headers);
+      applyCorsHeaders(restrictedResponse.headers, c.req.raw);
       emitRequestPerf(restrictedResponse.status);
       return restrictedResponse;
     }
@@ -664,7 +664,7 @@ async function handleProxyRequest(c: any): Promise<Response> {
         code: 'responses_disabled',
         param: null,
       });
-      applyCorsHeaders(disabledResponse.headers);
+      applyCorsHeaders(disabledResponse.headers, c.req.raw);
       return {
         localResponse: disabledResponse,
         logTag: '[REQ_RESPONSES_DISABLED]',
@@ -698,7 +698,7 @@ async function handleProxyRequest(c: any): Promise<Response> {
           });
           if (!converted.ok) {
             const compatibilityErrorResponse = createResponsesChatCompatErrorResponse(converted.error);
-            applyCorsHeaders(compatibilityErrorResponse.headers);
+            applyCorsHeaders(compatibilityErrorResponse.headers, c.req.raw);
             return {
               localResponse: compatibilityErrorResponse,
               logTag: '[REQ_COMPAT_ERR]',

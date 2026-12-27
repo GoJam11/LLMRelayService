@@ -10,6 +10,8 @@ import type {
   ConsoleRequestDetail,
   ConsoleSession,
   ConsoleUsageStatsPayload,
+  GatewayCorsSettings,
+  GatewayCorsSettingsPayload,
   GatewayFailoverPolicy,
   GatewayFailoverPolicyPayload,
   GatewayModel,
@@ -377,7 +379,7 @@ export function fetchRequestDetailStorageSettings(): Promise<RequestDetailStorag
 }
 
 export function updateRequestDetailStorageSettings(
-  payload: RequestDetailStorageSettings,
+  payload: Partial<RequestDetailStorageSettings>,
 ): Promise<RequestDetailStorageSettingsPayload> {
   return requestJson("/__console/api/settings/storage", {
     method: "PATCH",
@@ -389,5 +391,19 @@ export function updateRequestDetailStorageSettings(
 export function pruneRequestDetails(): Promise<RequestDetailPrunePayload> {
   return requestJson("/__console/api/settings/storage/prune", {
     method: "POST",
+  })
+}
+
+export function fetchGatewayCorsSettings(): Promise<GatewayCorsSettingsPayload> {
+  return requestJson("/__console/api/settings/cors")
+}
+
+export function updateGatewayCorsSettings(
+  payload: Partial<GatewayCorsSettings>,
+): Promise<GatewayCorsSettingsPayload> {
+  return requestJson("/__console/api/settings/cors", {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
   })
 }

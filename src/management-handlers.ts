@@ -27,6 +27,7 @@ import {
   getRequestDetailStorageUsage,
   listConsoleRequests,
   pruneOldRequestDetails,
+  pruneOldRequestRecords,
   type ConsoleRequestDetailResult,
   type RequestSortKey,
   type SortDirection,
@@ -65,6 +66,10 @@ import {
   getRequestDetailStorageSettings,
   updateRequestDetailStorageSettings,
 } from './gateway-request-detail-storage';
+import {
+  getGatewayCorsSettings,
+  updateGatewayCorsSettings,
+} from './gateway-cors';
 import {
   MANAGEMENT_OPERATION_MAP,
   splitFlatArgsForOperation,
@@ -251,11 +256,12 @@ export const MANAGEMENT_HANDLERS: Record<ManagementOperationId, ManagementHandle
 
   get_system_info: async ({ origin }) => {
     await ensureProviderConfigsLoaded();
-    const [providers, aliases, keys, failover] = await Promise.all([
+    const [providers, aliases, keys, failover, storage] = await Promise.all([
       Promise.resolve(getProviders()),
       listModelAliases(),
       listManagedApiKeys(),
       getGatewayFailoverPolicy(),
+      getRequestDetailStorageSettings(),
     ]);
     const base = (origin ?? '').replace(/\/+$/, '') || 'http://localhost:3300';
 
@@ -274,7 +280,7 @@ export const MANAGEMENT_HANDLERS: Record<ManagementOperationId, ManagementHandle
             apiKeys: keys.length,
           },
           failoverEnabled: failover.enabled,
-          retentionMaxRecords: getMaxDebugRecords(),
+          retentionMaxRecords: storage.maxRecords,
           endpoints: {
             openapi: `${base}/openapi.json`,
             llmsTxt: `${base}/llms.txt`,
@@ -596,6 +602,11 @@ export const MANAGEMENT_HANDLERS: Record<ManagementOperationId, ManagementHandle
   update_storage_settings: async ({ body }) => {
     try {
       const settings = await updateRequestDetailStorageSettings(asObject(body) as any);
+      if (settings.maxRecords > 0) {
+        void pruneOldRequestRecords().catch((error) => {
+          console.warn('[CONSOLE_RECORD_PRUNE_ERR]', error);
+        });
+      }
       if (settings.maxDetailBytes > 0) {
         void pruneOldRequestDetails().catch((error) => {
           console.warn('[CONSOLE_DETAIL_PRUNE_ERR]', error);
@@ -610,9 +621,23 @@ export const MANAGEMENT_HANDLERS: Record<ManagementOperationId, ManagementHandle
 
   prune_request_details: async () => {
     try {
+      const recordResult = await pruneOldRequestRecords();
       const result = await pruneOldRequestDetails({ drainAll: true });
       const usage = await getRequestDetailStorageUsage();
-      return { status: 200, body: { data: { ...result, usage } } };
+      return { status: 200, body: { data: { ...result, deletedRecords: recordResult.deletedRows, usage } } };
+    } catch (error) {
+      return { status: 400, body: { error: error instanceof Error ? error.message : String(error) } };
+    }
+  },
+
+  get_cors_settings: async () => ({
+    status: 200,
+    body: { data: await getGatewayCorsSettings() },
+  }),
+
+  update_cors_settings: async ({ body }) => {
+    try {
+      return { status: 200, body: { data: await updateGatewayCorsSettings(asObject(body) as any) } };
     } catch (error) {
       return { status: 400, body: { error: error instanceof Error ? error.message : String(error) } };
     }

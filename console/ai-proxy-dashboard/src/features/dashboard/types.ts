@@ -498,6 +498,10 @@ export type RequestDetailStorageLimit = {
   minPositiveBytes: number
   maxBytes: number
   allowZero: true
+  minRecords: number
+  minPositiveRecords: number
+  maxRecords: number
+  allowZeroRecords: true
 }
 
 export type RequestDetailStorageUsage = {
@@ -509,6 +513,7 @@ export type RequestDetailStorageUsage = {
 
 export type RequestDetailStorageSettings = {
   maxDetailBytes: number
+  maxRecords: number
 }
 
 export type RequestDetailStorageSettingsPayload = RequestDetailStorageSettings & {
@@ -522,7 +527,19 @@ export type RequestDetailStorageSettingsPayload = RequestDetailStorageSettings &
 export type RequestDetailPrunePayload = {
   ok: boolean
   prunedRows: number
+  deletedRecords: number
   freedBytes: number
   remainingBytes: number
   usage: RequestDetailStorageUsage
+}
+
+export type GatewayCorsSettings = {
+  enabled: boolean
+  allowOrigin: string
+}
+
+export type GatewayCorsSettingsPayload = GatewayCorsSettings & {
+  ok: boolean
+  defaults: GatewayCorsSettings
+  updatedAt: number | null
 }

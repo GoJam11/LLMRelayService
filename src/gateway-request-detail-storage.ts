@@ -8,6 +8,8 @@ export const BYTES_PER_MB = 1024 * 1024;
 export interface RequestDetailStorageSettings {
   /** Maximum retained request detail bytes (payloads + headers). 0 disables byte-based pruning. */
   maxDetailBytes: number;
+  /** Maximum retained request record count. 0 disables count-based pruning. */
+  maxRecords: number;
 }
 
 export interface RequestDetailStorageLimit {
@@ -15,6 +17,10 @@ export interface RequestDetailStorageLimit {
   minPositiveBytes: number;
   maxBytes: number;
   allowZero: true;
+  minRecords: number;
+  minPositiveRecords: number;
+  maxRecords: number;
+  allowZeroRecords: true;
 }
 
 export interface RequestDetailStorageUsage {
@@ -39,6 +45,7 @@ const SETTINGS_WARNING_INTERVAL_MS = 60_000;
 
 export const CODE_DEFAULT_REQUEST_DETAIL_STORAGE: RequestDetailStorageSettings = {
   maxDetailBytes: 10 * BYTES_PER_GB,
+  maxRecords: 50_000,
 };
 
 export const REQUEST_DETAIL_STORAGE_LIMITS: RequestDetailStorageLimit = {
@@ -46,6 +53,10 @@ export const REQUEST_DETAIL_STORAGE_LIMITS: RequestDetailStorageLimit = {
   minPositiveBytes: 100 * BYTES_PER_MB,
   maxBytes: 1024 * BYTES_PER_GB,
   allowZero: true,
+  minRecords: 0,
+  minPositiveRecords: 200,
+  maxRecords: 10_000_000,
+  allowZeroRecords: true,
 };
 
 let db: DbClient | null = null;
@@ -76,12 +87,43 @@ function readNonNegativeGbEnv(name: string): number | undefined {
 }
 
 export function getRequestDetailStorageDefaults(): RequestDetailStorageSettings {
+  const envMaxRecords = readNonNegativeIntegerEnv('DEBUG_DB_MAX_RECORDS');
+  const maxRecords = envMaxRecords == null
+    ? CODE_DEFAULT_REQUEST_DETAIL_STORAGE.maxRecords
+    : envMaxRecords === 0
+      ? 0
+      : Math.min(
+          REQUEST_DETAIL_STORAGE_LIMITS.maxRecords,
+          Math.max(REQUEST_DETAIL_STORAGE_LIMITS.minPositiveRecords, envMaxRecords),
+        );
+
   return {
     maxDetailBytes:
       readNonNegativeIntegerEnv('REQUEST_DETAIL_MAX_BYTES')
       ?? readNonNegativeGbEnv('REQUEST_DETAIL_MAX_GB')
       ?? CODE_DEFAULT_REQUEST_DETAIL_STORAGE.maxDetailBytes,
+    maxRecords,
   };
+}
+
+function assertMaxRecordsInRange(value: number): number {
+  if (!Number.isFinite(value)) {
+    throw new Error('maxRecords must be a finite number');
+  }
+
+  const normalized = Math.trunc(value);
+  if (normalized === 0) return 0;
+
+  if (
+    normalized < REQUEST_DETAIL_STORAGE_LIMITS.minPositiveRecords
+    || normalized > REQUEST_DETAIL_STORAGE_LIMITS.maxRecords
+  ) {
+    throw new Error(
+      `maxRecords must be 0 (unlimited) or between ${REQUEST_DETAIL_STORAGE_LIMITS.minPositiveRecords} and ${REQUEST_DETAIL_STORAGE_LIMITS.maxRecords}`,
+    );
+  }
+
+  return normalized;
 }
 
 function assertMaxDetailBytesInRange(value: number): number {
@@ -112,6 +154,9 @@ export function normalizeRequestDetailStorageSettings(
     maxDetailBytes: assertMaxDetailBytesInRange(
       input.maxDetailBytes ?? defaults.maxDetailBytes,
     ),
+    maxRecords: assertMaxRecordsInRange(
+      input.maxRecords ?? defaults.maxRecords,
+    ),
   };
 }
 
@@ -137,6 +182,10 @@ function parseStoredSettings(valueJson: string): RequestDetailStorageSettingsInp
       typeof parsed.maxDetailBytes === 'number'
         ? parsed.maxDetailBytes
         : undefined,
+    maxRecords:
+      typeof parsed.maxRecords === 'number'
+        ? parsed.maxRecords
+        : undefined,
   };
 }
 
@@ -153,6 +202,10 @@ function warnSettingsFallback(error: unknown): void {
 export function clearRequestDetailStorageSettingsCache(): void {
   cachedSettings = null;
   cachedSettingsLoadedAt = 0;
+}
+
+export function getCachedMaxDebugRecords(): number {
+  return cachedSettings?.maxRecords ?? getRequestDetailStorageDefaults().maxRecords;
 }
 
 export async function getRequestDetailStorageSettings(): Promise<RequestDetailStorageSettingsView> {
@@ -187,7 +240,12 @@ export async function updateRequestDetailStorageSettings(
   input: RequestDetailStorageSettingsInput,
 ): Promise<RequestDetailStorageSettingsView> {
   const defaults = getRequestDetailStorageDefaults();
-  const settings = normalizeRequestDetailStorageSettings(input, defaults);
+  const current = await getRequestDetailStorageSettings();
+  const merged: RequestDetailStorageSettingsInput = {
+    maxDetailBytes: input.maxDetailBytes === undefined ? current.maxDetailBytes : input.maxDetailBytes,
+    maxRecords: input.maxRecords === undefined ? current.maxRecords : input.maxRecords,
+  };
+  const settings = normalizeRequestDetailStorageSettings(merged, defaults);
   const updatedAt = Date.now();
 
   await getDb()

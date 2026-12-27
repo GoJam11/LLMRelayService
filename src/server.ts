@@ -13,6 +13,8 @@ import { runMigrations, type MigrationStatus } from './db/migrate';
 import { getDatabaseUrl, getDbDriver, getSqliteFilePath } from './db/config';
 import postgres from 'postgres';
 import { createCorsPreflightResponse, withCorsHeaders } from './cors';
+import { warmGatewayCorsSettings } from './gateway-cors';
+import { getRequestDetailStorageSettings } from './gateway-request-detail-storage';
 
 const stubEnv = {
   LLM_STATUS: {
@@ -35,7 +37,7 @@ try {
   console.error('[DB] Migration failed:', error);
 }
 
-// 2. 从 DB 预热 catalog 缓存（带保护，数据库不可用时优雅降级）
+// 2. 从 DB 预热 catalog、CORS 与存储策略缓存（带保护，数据库不可用时优雅降级）
 let dbCatalogFresh = false;
 if (migrationStatus.state === 'success' || migrationStatus.state === 'skipped') {
   try {
@@ -44,6 +46,14 @@ if (migrationStatus.state === 'success' || migrationStatus.state === 'skipped') 
     console.warn('[catalog] Failed to warm from DB:', error);
     dbCatalogFresh = false;
   }
+  await Promise.all([
+    warmGatewayCorsSettings().catch((error) => {
+      console.warn('[cors] Failed to warm settings from DB:', error);
+    }),
+    getRequestDetailStorageSettings().catch((error) => {
+      console.warn('[storage] Failed to warm settings from DB:', error);
+    }),
+  ]);
 }
 
 function escapeHtml(str: string): string {
