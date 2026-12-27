@@ -79,7 +79,7 @@ function getBarColor(w: ProviderQuotaWindow): string {
   if (w.remainingPercent != null && w.remainingPercent <= 20) {
     return "var(--lrs-warn)"
   }
-  return "var(--primary)"
+  return "var(--lrs-success)"
 }
 
 export function ProviderQuotaPanel({
@@ -109,7 +109,7 @@ export function ProviderQuotaPanel({
       <div className="border-b border-border bg-muted/20 px-6 py-4" data-quota-channel={channelName}>
         <div className="mb-3 flex flex-wrap items-center gap-2">
           <div className="flex items-center gap-2 text-[13px] font-bold text-foreground">
-            <Gauge className="h-4 w-4 text-primary" />
+            <Gauge className="h-4 w-4 text-lrs-success" />
             <span>{t("providers.quotaTitle")}</span>
           </div>
           {builtinProviderLabel ? (
@@ -310,7 +310,7 @@ export function ProviderInlineQuotaStrip({
 
   return (
     <div className="mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1 border border-border bg-muted/40 px-2 py-1 font-mono text-[10.5px]">
-      <Gauge className="h-3 w-3 shrink-0 text-primary" />
+      <Gauge className="h-3 w-3 shrink-0 text-lrs-success" />
       {w5h ? (
         <span
           className={cn(

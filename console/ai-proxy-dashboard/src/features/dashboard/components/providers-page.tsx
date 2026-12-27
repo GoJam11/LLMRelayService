@@ -1235,12 +1235,12 @@ export function ProvidersPage({
                 {formState.models.filter((r) => r.model.trim() !== "").map((row) => (
                   <span
                     key={row.id}
-                    className="inline-flex items-center gap-1 rounded-lg border border-[#cfe8ea] bg-[#eef8f8] px-2.5 py-1 text-xs text-[#0c7c86]"
+                    className="inline-flex items-center gap-1 rounded-md border border-border bg-secondary px-2.5 py-1 text-xs text-foreground"
                   >
                     {row.model}
                     <button
                       type="button"
-                      className="text-[#0c7c86]/60 transition-colors hover:text-destructive"
+                      className="text-muted-foreground transition-colors hover:text-destructive"
                       onClick={() => removeModelRow(row.id)}
                       aria-label={t("providers.removeModel")}
                     >
@@ -1250,7 +1250,7 @@ export function ProvidersPage({
                 ))}
                 <div className="flex items-center gap-1">
                   <input
-                    className="w-28 rounded-lg border border-dashed border-[#cdd9d9] bg-transparent px-2.5 py-1 text-xs text-muted-foreground outline-none placeholder:text-muted-foreground/50 focus:ring-0"
+                    className="w-28 rounded-md border border-dashed border-input bg-transparent px-2.5 py-1 text-xs text-muted-foreground outline-none placeholder:text-muted-foreground/50 focus:ring-0"
                     placeholder={t("providers.addButton")}
                     onKeyDown={(event) => {
                       if (event.key === "Enter") {
@@ -1730,12 +1730,12 @@ export function ProvidersPage({
                   {formState.models.filter((r) => r.model.trim() !== "").map((row) => (
                     <span
                       key={row.id}
-                      className="inline-flex items-center gap-1 rounded-lg border border-[#cfe8ea] bg-[#eef8f8] px-2.5 py-1 text-xs text-[#0c7c86]"
+                      className="inline-flex items-center gap-1 rounded-md border border-border bg-secondary px-2.5 py-1 text-xs text-foreground"
                     >
                       {row.model}
                       <button
                         type="button"
-                        className="text-[#0c7c86]/60 transition-colors hover:text-destructive"
+                        className="text-muted-foreground transition-colors hover:text-destructive"
                         onClick={() => removeModelRow(row.id)}
                         aria-label={t("providers.removeModel")}
                       >
@@ -1750,7 +1750,7 @@ export function ProvidersPage({
                   ) : null}
                   <div className="flex items-center gap-1">
                     <input
-                      className="w-28 rounded-lg border border-dashed border-[#cdd9d9] bg-transparent px-2.5 py-1 text-xs text-muted-foreground outline-none placeholder:text-muted-foreground/50 focus:ring-0"
+                      className="w-28 rounded-md border border-dashed border-input bg-transparent px-2.5 py-1 text-xs text-muted-foreground outline-none placeholder:text-muted-foreground/50 focus:ring-0"
                       placeholder={t("providers.addButton")}
                       onKeyDown={(event) => {
                         if (event.key === "Enter") {

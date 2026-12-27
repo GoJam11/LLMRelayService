@@ -68,13 +68,13 @@ export function LoginView({
       {/* Hero */}
       <div className="hidden w-[44%] max-w-[560px] flex-col bg-lrs-hero px-12 py-12 text-white lg:flex">
         <div className="flex items-center gap-3">
-          <div className="flex h-[34px] w-[34px] items-center justify-center rounded-[10px] bg-primary text-base font-extrabold text-white">
+          <div className="flex h-[34px] w-[34px] items-center justify-center rounded-[10px] bg-white text-base font-extrabold text-[#0d0d0d]">
             L
           </div>
           <span className="text-lg font-extrabold tracking-[0.04em]">LRS</span>
         </div>
         <div className="mt-auto">
-          <div className="text-[13px] font-semibold uppercase tracking-[0.08em] text-[#5fc6cf]">
+          <div className="text-[13px] font-semibold uppercase tracking-[0.08em] text-lrs-success">
             LLM Relay Service
           </div>
           <h1 className="mt-4 text-[42px] font-extrabold leading-[1.12] tracking-[-0.02em]">
@@ -82,24 +82,24 @@ export function LoginView({
             <br />
             中继网关控制台
           </h1>
-          <p className="mt-5 max-w-[400px] text-[15px] leading-[1.7] text-[#9fb6b8]">
+          <p className="mt-5 max-w-[400px] text-[15px] leading-[1.7] text-neutral-400">
             统一接入多家上游、智能路由与回退、逐字可观测。单一管理员账户即可掌控全部流量。
           </p>
           <div className="mt-9 flex flex-col gap-4">
             {features.map(({ icon: Icon, title, desc }) => (
               <div key={title} className="flex items-start gap-3.5">
-                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-[7px] bg-primary/20 text-[#5fc6cf]">
+                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-[7px] bg-lrs-success/15 text-lrs-success">
                   <Icon className="h-3.5 w-3.5" />
                 </span>
                 <div>
                   <div className="text-sm font-semibold">{title}</div>
-                  <div className="mt-0.5 text-xs text-[#8aa0a1]">{desc}</div>
+                  <div className="mt-0.5 text-xs text-neutral-400">{desc}</div>
                 </div>
               </div>
             ))}
           </div>
         </div>
-        <div className="mt-auto flex justify-between pt-10 text-xs text-[#6f8688]">
+        <div className="mt-auto flex justify-between pt-10 text-xs text-neutral-500">
           <span>Bun + Hono · 轻量中继</span>
           <span className="font-mono">v1.0 · MITNC-1.0</span>
         </div>
@@ -109,7 +109,7 @@ export function LoginView({
       <div className="flex flex-1 flex-col">
         <div className="flex items-center justify-end border-b border-border px-10 py-6">
           <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-            <span className="lrs-pulse h-[7px] w-[7px] rounded-full bg-primary" />
+            <span className="lrs-pulse h-[7px] w-[7px] rounded-full bg-lrs-success" />
             网关运行中 · <span className="font-mono">v1.0</span>
           </div>
         </div>
@@ -170,7 +170,7 @@ export function LoginView({
             >
               <span
                 className={
-                  "flex h-[18px] w-[18px] items-center justify-center rounded-md text-[11px] font-extrabold text-white transition-colors " +
+                  "flex h-[18px] w-[18px] items-center justify-center rounded-md text-[11px] font-extrabold text-primary-foreground transition-colors " +
                   (remember ? "bg-primary" : "bg-muted-foreground/30")
                 }
               >
@@ -182,7 +182,7 @@ export function LoginView({
             <button
               type="submit"
               disabled={submitting}
-              className="h-[52px] w-full rounded-xl bg-primary text-[15px] font-bold text-primary-foreground shadow-[0_8px_20px_rgba(15,154,166,0.25)] transition-opacity hover:opacity-95 disabled:opacity-60"
+              className="h-[52px] w-full rounded-xl bg-primary text-[15px] font-bold text-primary-foreground shadow-sm transition-opacity hover:opacity-90 disabled:opacity-60"
             >
               {submitting ? t("session.submitting") : t("session.submitButton") + " →"}
             </button>

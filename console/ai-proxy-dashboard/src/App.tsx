@@ -6,7 +6,7 @@ import { DetailPage } from "@/features/dashboard/components/detail-page"
 import { ApiDocsPage } from "@/features/dashboard/components/api-docs-page"
 import { KeysPage } from "@/features/dashboard/components/keys-page"
 import { LogsPage } from "@/features/dashboard/components/logs-page"
-import { NavBar } from "@/features/dashboard/components/nav-bar"
+import { SidebarNav, TopHeader } from "@/features/dashboard/components/nav-bar"
 import { ProvidersPage } from "@/features/dashboard/components/providers-page"
 import { ModelsPage } from "@/features/dashboard/components/models-page"
 import { RoutesPage } from "@/features/dashboard/components/routes-page"
@@ -26,7 +26,27 @@ export function App() {
   const [session, setSession] = useState<ConsoleSession | null>(null)
   const [sessionError, setSessionError] = useState("")
   const [logoutPending, setLogoutPending] = useState(false)
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem("lrs.sidebarCollapsed") === "1"
+    } catch {
+      return false
+    }
+  })
   const [route, navigate] = useHashRoute()
+
+  const toggleSidebarCollapsed = useCallback(() => {
+    setSidebarCollapsed((current) => {
+      const next = !current
+      try {
+        window.localStorage.setItem("lrs.sidebarCollapsed", next ? "1" : "0")
+      } catch {
+        // ignore storage errors
+      }
+      return next
+    })
+  }, [])
 
   const loadSession = useCallback(async () => {
     try {
@@ -151,22 +171,36 @@ export function App() {
   }
 
   return (
-    <div className="flex h-screen flex-col overflow-hidden bg-card text-foreground">
-      <NavBar
+    <div className="flex h-screen overflow-hidden bg-background text-foreground">
+      <SidebarNav
         activePage={activePage}
-        onNavigate={(page) => navigate({ page })}
+        collapsed={sidebarCollapsed}
+        mobileOpen={mobileMenuOpen}
+        onCloseMobile={() => setMobileMenuOpen(false)}
+        onNavigate={(page) => {
+          navigate({ page })
+          setMobileMenuOpen(false)
+        }}
         logoutPending={logoutPending}
         onLogout={handleLogout}
       />
-      <main className={`flex-1 ${activePage === "logs" ? "overflow-hidden" : "overflow-y-auto"}`}>
-        <div
-          className={`mx-auto flex ${activePage === "logs" ? "h-full" : "min-h-[calc(100vh-4.25rem)]"} max-w-[1540px] flex-col ${
-            activePage === "monitor" ? "" : "px-5 py-5 lg:px-8 lg:py-7"
-          }`}
-        >
-          {renderPage()}
-        </div>
-      </main>
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+        <TopHeader
+          activePage={activePage}
+          collapsed={sidebarCollapsed}
+          onToggleSidebar={toggleSidebarCollapsed}
+          onOpenMobile={() => setMobileMenuOpen(true)}
+        />
+        <main className={`flex-1 ${activePage === "logs" ? "overflow-hidden" : "overflow-y-auto"}`}>
+          <div
+            className={`mx-auto flex ${activePage === "logs" ? "h-full" : "min-h-[calc(100vh-3rem)]"} max-w-[1540px] flex-col ${
+              activePage === "monitor" ? "" : "px-5 py-5 lg:px-8 lg:py-7"
+            }`}
+          >
+            {renderPage()}
+          </div>
+        </main>
+      </div>
     </div>
   )
 }

@@ -173,7 +173,7 @@ export function DashboardPage({
             <div className="text-xs text-muted-foreground">{s.label}</div>
             <div
               className="mt-2 font-mono text-[28px] font-medium leading-none tracking-[-0.02em]"
-              style={s.accent ? { color: "var(--primary)" } : undefined}
+              style={s.accent ? { color: "var(--lrs-success)" } : undefined}
             >
               {s.value}
             </div>
@@ -200,7 +200,7 @@ export function DashboardPage({
                 {trendBars.map((b, i) => (
                   <div
                     key={i}
-                    className="flex-1 rounded-[4px] bg-chart-4"
+                    className="flex-1 rounded-[4px] bg-chart-1/80 transition-colors hover:bg-chart-1"
                     style={{ height: `${peak > 0 ? Math.max(4, (b.total / peak) * 100) : 4}%` }}
                   />
                 ))}
@@ -215,7 +215,7 @@ export function DashboardPage({
           {/* Live feed */}
           <div className="flex min-h-0 flex-1 flex-col">
             <div className="mb-1.5 flex items-center gap-2 text-sm font-bold">
-              <span className="lrs-pulse h-[7px] w-[7px] rounded-full bg-primary" />
+              <span className="lrs-pulse h-[7px] w-[7px] rounded-full bg-lrs-success" />
               {t("monitor.liveFeed")}
             </div>
             <div className="min-h-0 flex-1 overflow-auto">
