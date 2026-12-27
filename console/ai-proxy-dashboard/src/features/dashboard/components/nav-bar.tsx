@@ -1,4 +1,4 @@
-import { Code2, LogOut, Settings } from "lucide-react"
+import { Code2, LogOut } from "lucide-react"
 import { useTranslation } from "react-i18next"
 
 import { setCurrency, useCurrency, type Currency } from "@/lib/currency"
@@ -34,7 +34,7 @@ export function NavBar({
   const { currency, usdToCnyRate } = useCurrency()
   const currencyOptions: Currency[] = ["USD", "CNY"]
 
-  // Primary horizontal nav — design order: 监控 用量 日志 渠道 模型 密钥 路由
+  // Primary horizontal nav — design order: 监控 用量 日志 渠道 模型 密钥 路由 配置
   const navItems: { page: Page; label: string }[] = [
     { page: "monitor", label: t("nav.monitor") },
     { page: "usage", label: t("nav.usage") },
@@ -43,6 +43,7 @@ export function NavBar({
     { page: "models", label: t("nav.models") },
     { page: "keys", label: t("nav.keys") },
     { page: "routes", label: t("nav.routes") },
+    { page: "settings", label: t("nav.settings") },
   ]
 
   const iconBtn =
@@ -121,15 +122,6 @@ export function NavBar({
           title="API"
         >
           <Code2 className="h-[15px] w-[15px]" />
-        </button>
-
-        <button
-          type="button"
-          onClick={() => onNavigate("settings")}
-          className={cn(iconBtn, activePage === "settings" && "border-primary bg-primary text-primary-foreground")}
-          title={t("nav.settings")}
-        >
-          <Settings className="h-[15px] w-[15px]" />
         </button>
 
         <button type="button" disabled={logoutPending} onClick={onLogout} className={iconBtn} title={t("nav.logout")}>
