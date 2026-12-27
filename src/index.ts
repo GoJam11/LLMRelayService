@@ -1018,7 +1018,7 @@ async function handleProxyRequest(c: any): Promise<Response> {
     addPerfPhase(requestPerfPhases, 'finalize_response_ms', elapsedPerfMs(finalizeStart));
     const analyticsStart = nowPerfMs();
     try {
-      c.env.LLM_STATUS?.writeDataPoint({
+      c.env?.LLM_STATUS?.writeDataPoint({
         indexes: [route.channelName],
         blobs: [attempt.requestModel, url.pathname, '', String(response.status)],
         doubles: [0, 0, 0, 0, 0, 0, response.status],

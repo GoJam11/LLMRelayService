@@ -1062,5 +1062,121 @@ export function registerConsoleRoutes(app: Hono<any>): void {
     }
   });
 
+  app.post('/__console/api/playground/chat', async (c) => {
+    if (!isPasswordConfigured()) return c.json({ error: 'GATEWAY_API_KEY 未设置' }, 503);
+    if (!isAuthenticated(c)) return c.json({ error: '未授权' }, 401);
+
+    const payload = await c.req.json().catch(() => null);
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+      return c.json({ error: '请求体必须是 JSON 对象' }, 400);
+    }
+
+    const record = payload as Record<string, unknown>;
+    const targetMode = record.targetMode === 'channel_model' ? 'channel_model' : 'route';
+    const protocol = record.protocol === 'anthropic' ? 'anthropic' : 'openai';
+    const model = typeof record.model === 'string' ? record.model.trim() : '';
+    const channelName = typeof record.channelName === 'string' ? record.channelName.trim() : '';
+    const stream = record.stream !== false;
+    const system = typeof record.system === 'string' ? record.system.trim() : '';
+
+    if (!model) {
+      return c.json({ error: 'model 不能为空' }, 400);
+    }
+    if (targetMode === 'channel_model' && !channelName) {
+      return c.json({ error: '指定渠道/模型模式时 channelName 不能为空' }, 400);
+    }
+
+    const rawMessages = Array.isArray(record.messages) ? record.messages : [];
+    const messages = rawMessages
+      .map((item) => {
+        if (!item || typeof item !== 'object' || Array.isArray(item)) return null;
+        const msg = item as Record<string, unknown>;
+        const role = msg.role === 'assistant' ? 'assistant' : msg.role === 'user' ? 'user' : null;
+        const content = typeof msg.content === 'string' ? msg.content : '';
+        if (!role || !content.trim()) return null;
+        return { role, content };
+      })
+      .filter((item): item is { role: 'user' | 'assistant'; content: string } => item !== null);
+
+    if (messages.length === 0) {
+      return c.json({ error: 'messages 至少需要包含一条有效消息' }, 400);
+    }
+
+    let temperature: number | undefined;
+    if (record.temperature !== undefined && record.temperature !== null && record.temperature !== '') {
+      const parsed = Number(record.temperature);
+      if (!Number.isFinite(parsed) || parsed < 0 || parsed > 2) {
+        return c.json({ error: 'temperature 必须是 0 到 2 之间的数字' }, 400);
+      }
+      temperature = parsed;
+    }
+
+    let maxTokens: number | undefined;
+    if (record.max_tokens !== undefined && record.max_tokens !== null && record.max_tokens !== '') {
+      const parsed = Number(record.max_tokens);
+      if (!Number.isFinite(parsed) || !Number.isInteger(parsed) || parsed <= 0) {
+        return c.json({ error: 'max_tokens 必须是正整数' }, 400);
+      }
+      maxTokens = parsed;
+    }
+
+    const safeExtraParams: Record<string, unknown> = {};
+    if (record.extraParams && typeof record.extraParams === 'object' && !Array.isArray(record.extraParams)) {
+      for (const [key, value] of Object.entries(record.extraParams as Record<string, unknown>)) {
+        if (key === 'model' || key === 'messages' || key === 'stream') continue;
+        safeExtraParams[key] = value;
+      }
+    }
+
+    const targetPath = targetMode === 'channel_model'
+      ? (protocol === 'anthropic'
+          ? `/providers/${encodeURIComponent(channelName)}/v1/messages`
+          : `/providers/${encodeURIComponent(channelName)}/v1/chat/completions`)
+      : (protocol === 'anthropic' ? '/v1/messages' : '/v1/chat/completions');
+
+    const requestBody = protocol === 'anthropic'
+      ? {
+          ...safeExtraParams,
+          model,
+          messages,
+          max_tokens: maxTokens ?? 4096,
+          stream,
+          ...(system ? { system } : {}),
+          ...(temperature !== undefined ? { temperature } : {}),
+        }
+      : {
+          ...safeExtraParams,
+          model,
+          messages: [
+            ...(system ? [{ role: 'system', content: system }] : []),
+            ...messages,
+          ],
+          stream,
+          ...(temperature !== undefined ? { temperature } : {}),
+          ...(maxTokens !== undefined ? { max_tokens: maxTokens } : {}),
+          ...(stream && !('stream_options' in safeExtraParams)
+            ? { stream_options: { include_usage: true } }
+            : {}),
+        };
+
+    const internalUrl = new URL(targetPath, c.req.url);
+    const internalHeaders = new Headers({
+      'content-type': 'application/json',
+      authorization: `Bearer ${process.env.GATEWAY_API_KEY ?? ''}`,
+    });
+    if (protocol === 'anthropic') {
+      internalHeaders.set('anthropic-version', '2023-06-01');
+    }
+
+    const internalRequest = new Request(internalUrl.toString(), {
+      method: 'POST',
+      headers: internalHeaders,
+      body: JSON.stringify(requestBody),
+      signal: c.req.raw.signal,
+    });
+
+    return app.fetch(internalRequest, c.env);
+  });
+
   app.use('*', maybeServeFrontend);
 }

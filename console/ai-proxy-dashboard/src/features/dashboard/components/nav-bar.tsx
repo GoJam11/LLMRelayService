@@ -11,6 +11,7 @@ import {
   ScrollText,
   Server,
   Settings,
+  Sparkles,
   Sun,
   X,
 } from "lucide-react"
@@ -29,6 +30,7 @@ export type ConsolePage =
   | "routes"
   | "keys"
   | "logs"
+  | "playground"
   | "settings"
   | "api"
   | "design"
@@ -37,6 +39,7 @@ const PAGE_SUBTITLE: Record<ConsolePage, string> = {
   monitor: "实时流量概览",
   usage: "用量",
   logs: "请求日志",
+  playground: "Playground",
   providers: "渠道管理",
   models: "模型",
   keys: "密钥管理",
@@ -68,6 +71,7 @@ const NAV_GROUPS: NavGroupDef[] = [
   {
     titleKey: "nav.groupObserve",
     items: [
+      { page: "playground", labelKey: "nav.playground", icon: Sparkles },
       { page: "logs", labelKey: "nav.logs", icon: ScrollText },
     ],
   },

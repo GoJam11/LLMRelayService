@@ -704,6 +704,7 @@ export function finalizeProxyResponse(options: FinalizeProxyResponseOptions): Re
   const provider = getProviderAdapter(upstreamType);
   const transformedResponse = provider.transformResponse(response);
   const headers = new Headers(transformedResponse.headers);
+  headers.set('x-lrs-request-id', requestId);
   const contentType = headers.get('content-type')?.toLowerCase() ?? '';
   const isEventStream = isEventStreamContentType(contentType);
   if (isEventStream) {

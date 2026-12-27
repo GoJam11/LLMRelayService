@@ -10,6 +10,7 @@ export type PageRoute =
   | { page: "models" }
   | { page: "keys" }
   | { page: "logs" }
+  | { page: "playground" }
   | { page: "settings" }
   | { page: "api" }
   | { page: "design" }
@@ -26,6 +27,7 @@ function parseHash(): PageRoute {
   if (pageName === "monitor" || pageName === "dashboard") return { page: "monitor" }
   if (pageName === "usage") return { page: "usage", client: params.get("client") || undefined }
   if (pageName === "logs") return { page: "logs" }
+  if (pageName === "playground") return { page: "playground" }
   if (pageName === "providers") return { page: "providers" }
   if (pageName === "models") return { page: "models" }
   if (pageName === "routes") {

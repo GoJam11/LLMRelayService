@@ -106,6 +106,39 @@ export function fetchUsageStats(query?: URLSearchParams): Promise<ConsoleUsageSt
   return requestJson(`/__console/api/stats${qs ? `?${qs}` : ""}`)
 }
 
+export type PlaygroundChatPayload = {
+  targetMode: "route" | "channel_model"
+  channelName?: string
+  model: string
+  protocol: "openai" | "anthropic"
+  stream: boolean
+  system?: string
+  messages: Array<{ role: "user" | "assistant"; content: string }>
+  temperature?: number
+  max_tokens?: number
+  extraParams?: Record<string, unknown>
+}
+
+export async function sendPlaygroundChat(
+  payload: PlaygroundChatPayload,
+  signal?: AbortSignal,
+): Promise<Response> {
+  const response = await fetch("/__console/api/playground/chat", {
+    method: "POST",
+    credentials: "same-origin",
+    headers: {
+      Accept: "text/event-stream, application/json",
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(payload),
+    signal,
+  })
+  if (response.status === 401) {
+    throw new Error("unauthorized")
+  }
+  return response
+}
+
 export function fetchRequestDetail(
   requestId: string,
   options?: { full?: boolean; costMode?: CostViewMode; signal?: AbortSignal },

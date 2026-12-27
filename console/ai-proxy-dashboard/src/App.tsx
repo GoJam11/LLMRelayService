@@ -9,6 +9,7 @@ import { LogsPage } from "@/features/dashboard/components/logs-page"
 import { SidebarNav, TopHeader } from "@/features/dashboard/components/nav-bar"
 import { ProvidersPage } from "@/features/dashboard/components/providers-page"
 import { ModelsPage } from "@/features/dashboard/components/models-page"
+import { PlaygroundPage } from "@/features/dashboard/components/playground-page"
 import { RoutesPage } from "@/features/dashboard/components/routes-page"
 import { SettingsPage } from "@/features/dashboard/components/settings-page"
 import { UsagePage } from "@/features/dashboard/components/usage-page"
@@ -161,6 +162,13 @@ export function App() {
         )
       case "api":
         return <ApiDocsPage />
+      case "playground":
+        return (
+          <PlaygroundPage
+            onUnauthorized={handleUnauthorized}
+            onViewRequestDetail={(requestId) => navigate({ page: "detail", requestId })}
+          />
+        )
       case "design":
         return <DesignShowcasePage />
       case "logs":
@@ -191,9 +199,9 @@ export function App() {
           onToggleSidebar={toggleSidebarCollapsed}
           onOpenMobile={() => setMobileMenuOpen(true)}
         />
-        <main className={`flex-1 ${activePage === "logs" ? "overflow-hidden" : "overflow-y-auto"}`}>
+        <main className={`flex-1 ${activePage === "logs" || activePage === "playground" ? "overflow-hidden" : "overflow-y-auto"}`}>
           <div
-            className={`mx-auto flex ${activePage === "logs" ? "h-full" : "min-h-[calc(100vh-3rem)]"} max-w-[1540px] flex-col ${
+            className={`mx-auto flex ${activePage === "logs" || activePage === "playground" ? "h-full" : "min-h-[calc(100vh-3rem)]"} max-w-[1540px] flex-col ${
               activePage === "monitor" ? "" : "px-5 py-5 lg:px-8 lg:py-7"
             }`}
           >
