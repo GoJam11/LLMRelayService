@@ -442,14 +442,43 @@ export async function runCli(
           params: { channelName },
           query: { refresh },
         });
+        const formatQuotaMoney = (value: number | null | undefined, currency?: string): string => {
+          if (value == null || !Number.isFinite(value)) return '-';
+          const code = (currency || 'USD').toUpperCase();
+          if (code === 'CNY') {
+            return `¥${Math.abs(value) > 0 && Math.abs(value) < 0.01 ? value.toFixed(4) : value.toFixed(2)}`;
+          }
+          if (code === 'USD') {
+            return formatUsd(value);
+          }
+          return `${code} ${value.toFixed(2)}`;
+        };
         const q = res.data;
-        const summary = formatKeyValue([
+        const breakdown: any[] = Array.isArray(q.balanceBreakdown) ? q.balanceBreakdown : [];
+        const summaryRows: Array<[string, string]> = [
           ['Channel', `${q.channelName} (${q.builtinProviderLabel})`],
-          ['Balance', q.balance != null ? formatUsd(q.balance) : '-'],
-          ['Total Used', q.totalUsed != null ? formatUsd(q.totalUsed) : '-'],
-          ['Fetched', formatTimestamp(q.fetchedAt)],
-          ['Cached', q.cached ? 'yes' : 'no'],
-        ]);
+          ['Balance', formatQuotaMoney(q.balance, q.currency)],
+        ];
+        if (typeof q.isAvailable === 'boolean') {
+          summaryRows.push(['Available', q.isAvailable ? 'yes' : 'no']);
+        }
+        if (breakdown.length === 0 || q.totalUsed != null) {
+          summaryRows.push(['Total Used', formatQuotaMoney(q.totalUsed, q.currency)]);
+        }
+        summaryRows.push(['Fetched', formatTimestamp(q.fetchedAt)]);
+        summaryRows.push(['Cached', q.cached ? 'yes' : 'no']);
+        const summary = formatKeyValue(summaryRows);
+        const breakdownTable = breakdown.length
+          ? '\n\n' + formatTable(
+              ['CURRENCY', 'TOTAL', 'GRANTED', 'TOPPED UP'],
+              breakdown.map((item) => [
+                item.currency,
+                formatQuotaMoney(item.total, item.currency),
+                formatQuotaMoney(item.granted, item.currency),
+                formatQuotaMoney(item.toppedUp, item.currency),
+              ]),
+            )
+          : '';
         const windows: any[] = Array.isArray(q.windows) ? q.windows : [];
         const windowTable = windows.length
           ? '\n\n' + formatTable(
@@ -457,14 +486,14 @@ export async function runCli(
               windows.map((w) => [
                 w.label ?? w.period,
                 w.status,
-                w.remaining != null ? formatUsd(w.remaining) : '-',
-                w.used != null ? formatUsd(w.used) : '-',
-                w.limit != null ? formatUsd(w.limit) : '-',
+                w.remaining != null ? formatQuotaMoney(w.remaining, q.currency) : '-',
+                w.used != null ? formatQuotaMoney(w.used, q.currency) : '-',
+                w.limit != null ? formatQuotaMoney(w.limit, q.currency) : '-',
                 w.resetsAt ?? '-',
               ]),
             )
           : '';
-        out(res, summary + windowTable);
+        out(res, summary + breakdownTable + windowTable);
         return 0;
       }
 

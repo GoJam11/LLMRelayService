@@ -82,6 +82,28 @@ function getBarColor(w: ProviderQuotaWindow): string {
   return "var(--lrs-success)"
 }
 
+function formatQuotaAmount(value: number, currency: string): string {
+  const code = (currency || "USD").toUpperCase()
+  if (code === "USD") {
+    return formatCost(value)
+  }
+  if (code === "CNY") {
+    return `¥${Math.abs(value) > 0 && Math.abs(value) < 0.01 ? value.toFixed(4) : value.toFixed(2)}`
+  }
+  return `${code} ${value.toFixed(2)}`
+}
+
+function formatQuotaAmountDetailed(value: number, currency: string): string {
+  const code = (currency || "USD").toUpperCase()
+  if (code === "USD") {
+    return formatCostDetailed(value)
+  }
+  if (code === "CNY") {
+    return `¥${Math.abs(value) > 0 && Math.abs(value) < 0.01 ? value.toFixed(6) : value.toFixed(4)}`
+  }
+  return `${code} ${value.toFixed(4)}`
+}
+
 export function ProviderQuotaPanel({
   channelName,
   builtinProviderLabel,
@@ -194,19 +216,19 @@ export function ProviderQuotaPanel({
                         <Tooltip>
                           <TooltipTrigger asChild>
                             <span className="cursor-help font-mono text-lg font-bold tracking-tight text-foreground">
-                              {w.remaining != null ? formatCost(w.remaining) : "--"}
+                              {w.remaining != null ? formatQuotaAmount(w.remaining, data.currency) : "--"}
                             </span>
                           </TooltipTrigger>
                           <TooltipContent>
                             <span className="font-mono text-xs">
-                              {t("providers.quotaRemaining")}: {w.remaining != null ? formatCostDetailed(w.remaining) : "--"}
-                              {w.used != null ? ` · ${t("providers.quotaUsed")}: ${formatCostDetailed(w.used)}` : ""}
-                              {w.limit != null ? ` · ${t("providers.quotaLimit")}: ${formatCostDetailed(w.limit)}` : ""}
+                              {t("providers.quotaRemaining")}: {w.remaining != null ? formatQuotaAmountDetailed(w.remaining, data.currency) : "--"}
+                              {w.used != null ? ` · ${t("providers.quotaUsed")}: ${formatQuotaAmountDetailed(w.used, data.currency)}` : ""}
+                              {w.limit != null ? ` · ${t("providers.quotaLimit")}: ${formatQuotaAmountDetailed(w.limit, data.currency)}` : ""}
                             </span>
                           </TooltipContent>
                         </Tooltip>
                         <span className="font-mono text-[11px] text-muted-foreground">
-                          {t("providers.quotaUsed")} {w.used != null ? formatCost(w.used) : "--"} / {w.limit != null ? formatCost(w.limit) : "--"}
+                          {t("providers.quotaUsed")} {w.used != null ? formatQuotaAmount(w.used, data.currency) : "--"} / {w.limit != null ? formatQuotaAmount(w.limit, data.currency) : "--"}
                         </span>
                       </div>
 
@@ -236,43 +258,122 @@ export function ProviderQuotaPanel({
                   )
                 })}
               </div>
+            ) : data.balanceBreakdown && data.balanceBreakdown.length > 0 ? (
+              <div className={cn("grid gap-3", data.balanceBreakdown.length > 1 && "sm:grid-cols-2")}>
+                {data.balanceBreakdown.map((item) => {
+                  const unavailable = data.isAvailable === false || item.total <= 0
+                  const badgeStyle = unavailable
+                    ? { color: "var(--lrs-danger)", background: "var(--lrs-danger-bg)" }
+                    : { color: "var(--lrs-success)", background: "var(--lrs-success-bg)" }
+
+                  return (
+                    <div
+                      key={item.currency}
+                      className="flex flex-col gap-2 border border-border bg-card p-3"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <span className="text-xs font-semibold text-foreground">
+                            {t("providers.quotaBalance")}
+                          </span>
+                          <span className="border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] font-semibold text-muted-foreground">
+                            {item.currency}
+                          </span>
+                        </div>
+                        <span
+                          className="px-1.5 py-0.5 text-[10px] font-semibold"
+                          style={badgeStyle}
+                        >
+                          {unavailable
+                            ? t("providers.quotaStatusUnavailable")
+                            : t("providers.quotaStatusAvailable")}
+                        </span>
+                      </div>
+
+                      <div className="flex items-baseline justify-between gap-2">
+                        <Tooltip>
+                          <TooltipTrigger asChild>
+                            <span className="cursor-help font-mono text-lg font-bold tracking-tight text-foreground">
+                              {formatQuotaAmount(item.total, item.currency)}
+                            </span>
+                          </TooltipTrigger>
+                          <TooltipContent>
+                            <span className="font-mono text-xs">
+                              {t("providers.quotaBalance")}: {formatQuotaAmountDetailed(item.total, item.currency)}
+                              {item.granted != null
+                                ? ` · ${t("providers.quotaGrantedBalance")}: ${formatQuotaAmountDetailed(item.granted, item.currency)}`
+                                : ""}
+                              {item.toppedUp != null
+                                ? ` · ${t("providers.quotaToppedUpBalance")}: ${formatQuotaAmountDetailed(item.toppedUp, item.currency)}`
+                                : ""}
+                            </span>
+                          </TooltipContent>
+                        </Tooltip>
+                      </div>
+
+                      {(item.granted != null || item.toppedUp != null) ? (
+                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-border pt-2 font-mono text-[11px] text-muted-foreground">
+                          {item.granted != null ? (
+                            <span>
+                              {t("providers.quotaGrantedBalance")}{" "}
+                              <span className="font-medium text-foreground">
+                                {formatQuotaAmount(item.granted, item.currency)}
+                              </span>
+                            </span>
+                          ) : null}
+                          {item.toppedUp != null ? (
+                            <span>
+                              {t("providers.quotaToppedUpBalance")}{" "}
+                              <span className="font-medium text-foreground">
+                                {formatQuotaAmount(item.toppedUp, item.currency)}
+                              </span>
+                            </span>
+                          ) : null}
+                        </div>
+                      ) : null}
+                    </div>
+                  )
+                })}
+              </div>
             ) : (
               <p className="text-xs text-muted-foreground">{t("providers.quotaNoWindows")}</p>
             )}
 
-            <div className="flex flex-wrap items-center gap-x-5 gap-y-1 border border-border bg-card px-3 py-2 text-xs">
-              <div className="flex items-center gap-2">
-                <span className="text-muted-foreground">{t("providers.quotaBalance")}</span>
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <span className="cursor-help font-mono font-semibold text-foreground">
-                      {data.balance != null ? formatCost(data.balance) : "--"}
-                    </span>
-                  </TooltipTrigger>
-                  <TooltipContent>
-                    <span className="font-mono text-xs">
-                      {data.balance != null ? formatCostDetailed(data.balance) : "--"}
-                    </span>
-                  </TooltipContent>
-                </Tooltip>
+            {(data.windows.length > 0 || !data.balanceBreakdown?.length) ? (
+              <div className="flex flex-wrap items-center gap-x-5 gap-y-1 border border-border bg-card px-3 py-2 text-xs">
+                <div className="flex items-center gap-2">
+                  <span className="text-muted-foreground">{t("providers.quotaBalance")}</span>
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <span className="cursor-help font-mono font-semibold text-foreground">
+                        {data.balance != null ? formatQuotaAmount(data.balance, data.currency) : "--"}
+                      </span>
+                    </TooltipTrigger>
+                    <TooltipContent>
+                      <span className="font-mono text-xs">
+                        {data.balance != null ? formatQuotaAmountDetailed(data.balance, data.currency) : "--"}
+                      </span>
+                    </TooltipContent>
+                  </Tooltip>
+                </div>
+                <span className="text-border">|</span>
+                <div className="flex items-center gap-2">
+                  <span className="text-muted-foreground">{t("providers.quotaTotalUsed")}</span>
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <span className="cursor-help font-mono font-semibold text-foreground">
+                        {data.totalUsed != null ? formatQuotaAmount(data.totalUsed, data.currency) : "--"}
+                      </span>
+                    </TooltipTrigger>
+                    <TooltipContent>
+                      <span className="font-mono text-xs">
+                        {data.totalUsed != null ? formatQuotaAmountDetailed(data.totalUsed, data.currency) : "--"}
+                      </span>
+                    </TooltipContent>
+                  </Tooltip>
+                </div>
               </div>
-              <span className="text-border">|</span>
-              <div className="flex items-center gap-2">
-                <span className="text-muted-foreground">{t("providers.quotaTotalUsed")}</span>
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <span className="cursor-help font-mono font-semibold text-foreground">
-                      {data.totalUsed != null ? formatCost(data.totalUsed) : "--"}
-                    </span>
-                  </TooltipTrigger>
-                  <TooltipContent>
-                    <span className="font-mono text-xs">
-                      {data.totalUsed != null ? formatCostDetailed(data.totalUsed) : "--"}
-                    </span>
-                  </TooltipContent>
-                </Tooltip>
-              </div>
-            </div>
+            ) : null}
           </div>
         ) : null}
       </div>
@@ -321,8 +422,8 @@ export function ProviderInlineQuotaStrip({
                 : "text-foreground",
           )}
         >
-          {t("providers.quotaInline5h")} {w5h.remaining != null ? formatCost(w5h.remaining) : "--"}
-          {w5h.limit != null ? `/${formatCost(w5h.limit)}` : ""}
+          {t("providers.quotaInline5h")} {w5h.remaining != null ? formatQuotaAmount(w5h.remaining, state.data.currency) : "--"}
+          {w5h.limit != null ? `/${formatQuotaAmount(w5h.limit, state.data.currency)}` : ""}
         </span>
       ) : null}
       {wMonthly ? (
@@ -335,13 +436,27 @@ export function ProviderInlineQuotaStrip({
                 : "text-foreground",
           )}
         >
-          {t("providers.quotaInlineMonthly")} {wMonthly.remaining != null ? formatCost(wMonthly.remaining) : "--"}
-          {wMonthly.limit != null ? `/${formatCost(wMonthly.limit)}` : ""}
+          {t("providers.quotaInlineMonthly")} {wMonthly.remaining != null ? formatQuotaAmount(wMonthly.remaining, state.data.currency) : "--"}
+          {wMonthly.limit != null ? `/${formatQuotaAmount(wMonthly.limit, state.data.currency)}` : ""}
         </span>
       ) : null}
-      {!w5h && !wMonthly && state.data.balance != null ? (
+      {!w5h && !wMonthly && state.data.balanceBreakdown && state.data.balanceBreakdown.length > 0 ? (
+        <span
+          className={cn(
+            state.data.isAvailable === false || (state.data.balance ?? 0) <= 0
+              ? "font-semibold text-destructive"
+              : "text-foreground",
+          )}
+        >
+          {t("providers.quotaInlineBalance")}{" "}
+          {state.data.balanceBreakdown
+            .map((item) => formatQuotaAmount(item.total, item.currency))
+            .join(" · ")}
+          {state.data.isAvailable === false ? ` (${t("providers.quotaStatusUnavailable")})` : ""}
+        </span>
+      ) : !w5h && !wMonthly && state.data.balance != null ? (
         <span className="text-foreground">
-          {t("providers.quotaInlineBalance")} {formatCost(state.data.balance)}
+          {t("providers.quotaInlineBalance")} {formatQuotaAmount(state.data.balance, state.data.currency)}
         </span>
       ) : null}
     </div>

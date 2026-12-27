@@ -8,6 +8,7 @@ import {
 import {
   clearProviderQuotaCache,
   fetchProviderQuota,
+  parseDeepSeekBalancePayload,
   parseVercelCreditsPayload,
 } from '../src/provider-quota';
 import {
@@ -24,6 +25,7 @@ import { registerMcpRoutes } from '../src/mcp-routes';
 const TOKEN = 'test-builtin-quota-token';
 const CH_VERCEL = 'test-vercel-builtin';
 const CH_LEGACY = 'test-vercel-legacy';
+const CH_LEGACY_DS = 'test-deepseek-legacy';
 const CH_CUSTOM = 'test-custom-ch';
 
 function buildApp(): Hono {
@@ -43,7 +45,7 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
-  for (const name of [CH_VERCEL, CH_LEGACY, CH_CUSTOM]) {
+  for (const name of [CH_VERCEL, CH_LEGACY, CH_LEGACY_DS, CH_CUSTOM]) {
     try {
       await deleteProvider(name);
     } catch {
@@ -190,6 +192,70 @@ describe('parseVercelCreditsPayload', () => {
   });
 });
 
+describe('parseDeepSeekBalancePayload', () => {
+  const dsOpenAiDef = getBuiltinProviderById('deepseek-openai')!;
+
+  it('parses live-like CNY balance response', () => {
+    const snapshot = parseDeepSeekBalancePayload(
+      'Deepseek',
+      dsOpenAiDef,
+      {
+        is_available: true,
+        balance_infos: [
+          {
+            currency: 'CNY',
+            total_balance: '3.60',
+            granted_balance: '1.02',
+            topped_up_balance: '2.57',
+          },
+        ],
+      },
+      1_700_000_000_000,
+    );
+
+    expect(snapshot.currency).toBe('CNY');
+    expect(snapshot.balance).toBeCloseTo(3.6, 6);
+    expect(snapshot.totalUsed).toBeNull();
+    expect(snapshot.isAvailable).toBe(true);
+    expect(snapshot.windows).toEqual([]);
+    expect(snapshot.balanceBreakdown).toEqual([
+      {
+        currency: 'CNY',
+        total: 3.6,
+        granted: 1.02,
+        toppedUp: 2.57,
+      },
+    ]);
+  });
+
+  it('picks first positive balance across multiple currencies and preserves breakdown', () => {
+    const snapshot = parseDeepSeekBalancePayload('Deepseek', dsOpenAiDef, {
+      is_available: true,
+      balance_infos: [
+        { currency: 'CNY', total_balance: '0.00', granted_balance: '0.00', topped_up_balance: '0.00' },
+        { currency: 'USD', total_balance: '12.50', granted_balance: '2.50', topped_up_balance: '10.00' },
+      ],
+    });
+    expect(snapshot.currency).toBe('USD');
+    expect(snapshot.balance).toBeCloseTo(12.5, 6);
+    expect(snapshot.balanceBreakdown?.length).toBe(2);
+    expect(snapshot.balanceBreakdown?.[0]?.currency).toBe('CNY');
+    expect(snapshot.balanceBreakdown?.[1]?.currency).toBe('USD');
+  });
+
+  it('handles unavailable zero-balance account', () => {
+    const snapshot = parseDeepSeekBalancePayload('Deepseek', dsOpenAiDef, {
+      is_available: false,
+      balance_infos: [
+        { currency: 'CNY', total_balance: '0.00', granted_balance: '0.00', topped_up_balance: '0.00' },
+      ],
+    });
+    expect(snapshot.isAvailable).toBe(false);
+    expect(snapshot.currency).toBe('CNY');
+    expect(snapshot.balance).toBe(0);
+  });
+});
+
 describe('fetchProviderQuota caching and error handling', () => {
   it('caches responses for 30s and bypasses cache on refresh: true', async () => {
     let calls = 0;
@@ -276,6 +342,95 @@ describe('fetchProviderQuota caching and error handling', () => {
       ),
     ).rejects.toThrow(/无效或已过期/);
   });
+
+  it('fetches DeepSeek balance via /user/balance using Bearer auth for both OpenAI and Anthropic presets', async () => {
+    const captured: Array<{ url: string; auth: string | null; xApiKey: string | null }> = [];
+    const mockFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const headers = new Headers(init?.headers);
+      captured.push({
+        url: String(input),
+        auth: headers.get('authorization'),
+        xApiKey: headers.get('x-api-key'),
+      });
+      return new Response(
+        JSON.stringify({
+          is_available: true,
+          balance_infos: [
+            { currency: 'CNY', total_balance: '3.60', granted_balance: '1.02', topped_up_balance: '2.57' },
+          ],
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    }) as typeof fetch;
+
+    const openAiSnap = await fetchProviderQuota(
+      {
+        channelName: 'ds-openai-test',
+        builtinProviderId: 'deepseek-openai',
+        targetBaseUrl: 'https://api.deepseek.com/v1',
+        authHeader: 'authorization',
+        authValue: 'Bearer sk-ds-openai',
+      },
+      { refresh: true, fetchImpl: mockFetch },
+    );
+    expect(openAiSnap.currency).toBe('CNY');
+    expect(openAiSnap.balance).toBeCloseTo(3.6, 6);
+    expect(captured[0]).toEqual({
+      url: 'https://api.deepseek.com/user/balance',
+      auth: 'Bearer sk-ds-openai',
+      xApiKey: null,
+    });
+
+    const anthropicSnap = await fetchProviderQuota(
+      {
+        channelName: 'ds-anthropic-test',
+        builtinProviderId: 'deepseek-anthropic',
+        targetBaseUrl: 'https://api.deepseek.com/anthropic',
+        authHeader: 'x-api-key',
+        authValue: 'sk-ds-anthropic',
+      },
+      { refresh: true, fetchImpl: mockFetch },
+    );
+    expect(anthropicSnap.builtinProvider).toBe('deepseek-anthropic');
+    expect(anthropicSnap.balance).toBeCloseTo(3.6, 6);
+    expect(captured[1]).toEqual({
+      url: 'https://api.deepseek.com/user/balance',
+      auth: 'Bearer sk-ds-anthropic',
+      xApiKey: null,
+    });
+  });
+
+  it('surfaces helpful errors for DeepSeek 401 and 403 responses', async () => {
+    const fetch401 = (async () =>
+      new Response(JSON.stringify({ error: { message: 'Authentication Fails' } }), { status: 401 })) as typeof fetch;
+    await expect(
+      fetchProviderQuota(
+        {
+          channelName: 'ds-401',
+          builtinProviderId: 'deepseek-openai',
+          targetBaseUrl: 'https://api.deepseek.com/v1',
+          authHeader: 'authorization',
+          authValue: 'Bearer sk-bad',
+        },
+        { refresh: true, fetchImpl: fetch401 },
+      ),
+    ).rejects.toThrow(/DeepSeek API Key 无效或已过期/);
+
+    const fetch403 = (async () =>
+      new Response(JSON.stringify({ error: { message: 'Forbidden' } }), { status: 403 })) as typeof fetch;
+    await expect(
+      fetchProviderQuota(
+        {
+          channelName: 'ds-403',
+          builtinProviderId: 'deepseek-anthropic',
+          targetBaseUrl: 'https://api.deepseek.com/anthropic',
+          authHeader: 'x-api-key',
+          authValue: 'sk-restricted',
+        },
+        { refresh: true, fetchImpl: fetch403 },
+      ),
+    ).rejects.toThrow(/无权读取 DeepSeek 余额/);
+  });
 });
 
 describe('provider built-in/custom persistence and HTTP API', () => {
@@ -338,6 +493,28 @@ describe('provider built-in/custom persistence and HTTP API', () => {
     expect(builtinsRes.status).toBe(200);
     const builtinsBody = await builtinsRes.json();
     expect(builtinsBody.data.some((b: any) => b.id === 'vercel' && b.capabilities.quota === true)).toBe(true);
+    expect(builtinsBody.data.some((b: any) => b.id === 'deepseek-openai' && b.capabilities.quota === true)).toBe(true);
+    expect(builtinsBody.data.some((b: any) => b.id === 'deepseek-anthropic' && b.capabilities.quota === true)).toBe(true);
+
+    await upsertConsoleProviderEntry(CH_LEGACY_DS, {
+      type: 'openai',
+      targetBaseUrl: 'https://api.deepseek.com/v1',
+      models: [{ model: 'deepseek-chat' }],
+      priority: 0,
+      enabled: true,
+      routingVisibility: 'direct',
+      auth: { header: 'authorization', value: 'Bearer sk-ds-legacy' },
+    });
+    resetProviderConfigCache();
+    const providersAfterLegacyDs = await app.request('/api/v1/providers', {
+      headers: { authorization: `Bearer ${TOKEN}` },
+    });
+    expect(providersAfterLegacyDs.status).toBe(200);
+    const legacyDsBody = await providersAfterLegacyDs.json();
+    const legacyDsInfo = legacyDsBody.data.find((p: any) => p.channelName === CH_LEGACY_DS);
+    expect(legacyDsInfo?.channelKind).toBe('builtin');
+    expect(legacyDsInfo?.builtinProvider).toBe('deepseek-openai');
+    expect(legacyDsInfo?.supportsQuota).toBe(true);
 
     await createProvider({
       channelName: CH_CUSTOM,

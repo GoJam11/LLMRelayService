@@ -236,15 +236,38 @@ export const MANAGEMENT_COMPONENT_SCHEMAS: Record<string, JsonSchema> = {
     },
     required: ['id', 'period', 'label', 'unit', 'status'],
   },
+  ProviderBalanceBreakdownItem: {
+    type: 'object',
+    properties: {
+      currency: { type: 'string', example: 'CNY' },
+      total: { type: 'number', example: 3.6 },
+      granted: { type: ['number', 'null'], example: 1.02 },
+      toppedUp: { type: ['number', 'null'], example: 2.57 },
+    },
+    required: ['currency', 'total'],
+  },
   ProviderQuota: {
     type: 'object',
     properties: {
       channelName: { type: 'string' },
       builtinProvider: { type: 'string' },
       builtinProviderLabel: { type: 'string' },
-      currency: { type: 'string', const: 'USD' },
+      currency: {
+        type: 'string',
+        example: 'USD',
+        description: 'ISO currency code returned by upstream (e.g. "USD", "CNY").',
+      },
       balance: { type: ['number', 'null'] },
       totalUsed: { type: ['number', 'null'] },
+      isAvailable: {
+        type: 'boolean',
+        description: 'Whether the upstream account currently has available balance.',
+      },
+      balanceBreakdown: {
+        type: 'array',
+        items: ref('ProviderBalanceBreakdownItem'),
+        description: 'Per-currency balance breakdown (e.g. DeepSeek granted and topped-up balances).',
+      },
       windows: { type: 'array', items: ref('ProviderQuotaWindow') },
       fetchedAt: { type: 'integer' },
       cached: { type: 'boolean' },
@@ -994,7 +1017,7 @@ export const MANAGEMENT_OPERATIONS = [
     method: 'GET',
     path: '/providers/:channelName/quota',
     summary: 'Fetch remaining quota for a built-in provider',
-    description: 'Query live remaining credits and quota windows (e.g. 5h rolling window, monthly Token Pass, balance) for supported built-in providers such as Vercel AI Gateway.',
+    description: 'Query live remaining credits, balance breakdowns, and quota windows (e.g. Vercel AI Gateway 5h rolling window / monthly Token Pass, DeepSeek official CNY/USD balance) for supported built-in providers (vercel, deepseek-openai, deepseek-anthropic).',
     auth: true,
     pathParams: [
       { name: 'channelName', description: 'Channel identifier.', required: true, schema: { type: 'string' } },

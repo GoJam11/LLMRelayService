@@ -189,7 +189,7 @@ export const PRESET_CHANNELS: PresetChannel[] = [
     iconText: "DS",
     iconBg: "#e7edfb",
     iconFg: "#3358cc",
-    capabilities: { quota: false },
+    capabilities: { quota: true },
   },
   {
     id: "deepseek-anthropic",
@@ -201,7 +201,7 @@ export const PRESET_CHANNELS: PresetChannel[] = [
     iconText: "DS",
     iconBg: "#f6ece4",
     iconFg: "#d97757",
-    capabilities: { quota: false },
+    capabilities: { quota: true },
   },
   {
     id: "commandcode",

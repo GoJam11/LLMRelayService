@@ -4,6 +4,8 @@
  * Currently implemented adapters:
  *   - `vercel`: Vercel AI Gateway (`GET /v1/credits` — 5h rolling window, monthly Token Pass,
  *     account balance, and lifetime spend).
+ *   - `deepseek-openai` / `deepseek-anthropic`: DeepSeek Official (`GET /user/balance` —
+ *     availability flag and per-currency total/granted/topped-up balances).
  */
 
 import { getBuiltinProviderById, type BuiltinProviderDefinition } from './builtin-providers';
@@ -27,13 +29,22 @@ export interface ProviderQuotaWindow {
   status: QuotaWindowStatus;
 }
 
+export interface ProviderBalanceBreakdownItem {
+  currency: string;
+  total: number;
+  granted: number | null;
+  toppedUp: number | null;
+}
+
 export interface ProviderQuotaSnapshot {
   channelName: string;
   builtinProvider: string;
   builtinProviderLabel: string;
-  currency: 'USD';
+  currency: string;
   balance: number | null;
   totalUsed: number | null;
+  isAvailable?: boolean;
+  balanceBreakdown?: ProviderBalanceBreakdownItem[];
   windows: ProviderQuotaWindow[];
   fetchedAt: number;
   cached: boolean;
@@ -300,8 +311,135 @@ async function fetchVercelAiGatewayQuota(
   return parseVercelCreditsPayload(ctx.channelName, ctx.builtinProvider, raw, Date.now());
 }
 
+/**
+ * Parse the DeepSeek `/user/balance` response into a normalized snapshot.
+ */
+export function parseDeepSeekBalancePayload(
+  channelName: string,
+  builtinDef: BuiltinProviderDefinition,
+  raw: unknown,
+  fetchedAt = Date.now(),
+): ProviderQuotaSnapshot {
+  const record = raw && typeof raw === 'object' && !Array.isArray(raw)
+    ? (raw as Record<string, unknown>)
+    : {};
+
+  const isAvailable = typeof record.is_available === 'boolean' ? record.is_available : undefined;
+  const rawInfos = Array.isArray(record.balance_infos) ? record.balance_infos : [];
+  const balanceBreakdown: ProviderBalanceBreakdownItem[] = [];
+
+  for (const entry of rawInfos) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+    const item = entry as Record<string, unknown>;
+    const currencyRaw = typeof item.currency === 'string' ? item.currency.trim().toUpperCase() : '';
+    const total = parseFiniteNumber(item.total_balance);
+    if (!currencyRaw || total == null) continue;
+    balanceBreakdown.push({
+      currency: currencyRaw,
+      total,
+      granted: parseFiniteNumber(item.granted_balance),
+      toppedUp: parseFiniteNumber(item.topped_up_balance),
+    });
+  }
+
+  const primary = balanceBreakdown.find((item) => item.total > 0) ?? balanceBreakdown[0];
+
+  return {
+    channelName,
+    builtinProvider: builtinDef.id,
+    builtinProviderLabel: builtinDef.label,
+    currency: primary?.currency ?? 'CNY',
+    balance: primary?.total ?? null,
+    totalUsed: null,
+    ...(isAvailable !== undefined ? { isAvailable } : {}),
+    balanceBreakdown,
+    windows: [],
+    fetchedAt,
+    cached: false,
+    raw,
+  };
+}
+
+function buildDeepSeekBalanceUrl(targetBaseUrl: string): string {
+  try {
+    const parsed = new URL(targetBaseUrl);
+    return `${parsed.origin}/user/balance`;
+  } catch {
+    const base = targetBaseUrl.trim().replace(/\/+$/, '').replace(/\/(v1|anthropic)$/i, '');
+    return `${base}/user/balance`;
+  }
+}
+
+function buildBearerAuthHeader(authValue: string): Record<string, string> {
+  const rawToken = authValue.trim().replace(/^Bearer\s+/i, '').trim();
+  return { Authorization: `Bearer ${rawToken}` };
+}
+
+async function fetchDeepSeekBalanceQuota(
+  ctx: ProviderQuotaRequestContext,
+  fetchImpl: typeof fetch,
+): Promise<ProviderQuotaSnapshot> {
+  const url = buildDeepSeekBalanceUrl(ctx.targetBaseUrl);
+  // DeepSeek `/user/balance` always requires `Authorization: Bearer <key>`,
+  // even for `deepseek-anthropic` channels that store `x-api-key` for inference.
+  const headers = {
+    ...buildBearerAuthHeader(ctx.authValue),
+    Accept: 'application/json',
+  };
+
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), ctx.timeoutMs ?? DEFAULT_QUOTA_TIMEOUT_MS);
+
+  let response: Response;
+  try {
+    response = await fetchImpl(url, {
+      method: 'GET',
+      headers,
+      signal: controller.signal,
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (message.includes('aborted') || message.includes('AbortError')) {
+      throw new Error('查询 DeepSeek 余额超时（15 秒）');
+    }
+    throw new Error(`查询 DeepSeek 余额失败: ${message}`);
+  } finally {
+    clearTimeout(timeoutId);
+  }
+
+  if (!response.ok) {
+    const errorText = await response.text().catch(() => '');
+    let errorDetail = '';
+    try {
+      const parsed = JSON.parse(errorText) as { error?: { message?: string }; message?: string };
+      errorDetail = parsed.error?.message || parsed.message || '';
+    } catch {
+      errorDetail = errorText.slice(0, 200);
+    }
+
+    if (response.status === 401) {
+      throw new Error(errorDetail ? `DeepSeek API Key 无效或已过期: ${errorDetail}` : 'DeepSeek API Key 无效或已过期');
+    }
+    if (response.status === 403) {
+      throw new Error(errorDetail ? `无权读取 DeepSeek 余额: ${errorDetail}` : '无权读取 DeepSeek 余额');
+    }
+    if (response.status === 429) {
+      throw new Error(errorDetail ? `查询 DeepSeek 余额请求过于频繁: ${errorDetail}` : '查询 DeepSeek 余额请求过于频繁，请稍后重试');
+    }
+    throw new Error(`上游返回 HTTP ${response.status}${errorDetail ? `: ${errorDetail}` : ''}`);
+  }
+
+  const raw = await response.json().catch(() => {
+    throw new Error('DeepSeek 余额接口返回了无效的 JSON 响应');
+  });
+
+  return parseDeepSeekBalancePayload(ctx.channelName, ctx.builtinProvider, raw, Date.now());
+}
+
 const QUOTA_ADAPTERS: Record<string, ProviderQuotaFetcher> = {
   vercel: fetchVercelAiGatewayQuota,
+  'deepseek-openai': fetchDeepSeekBalanceQuota,
+  'deepseek-anthropic': fetchDeepSeekBalanceQuota,
 };
 
 export function clearProviderQuotaCache(channelName?: string): void {

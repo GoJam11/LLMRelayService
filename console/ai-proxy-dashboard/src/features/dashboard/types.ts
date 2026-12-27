@@ -295,13 +295,22 @@ export type ProviderQuotaWindow = {
   status: "active" | "idle" | "exhausted" | "available"
 }
 
+export type ProviderBalanceBreakdownItem = {
+  currency: string
+  total: number
+  granted: number | null
+  toppedUp: number | null
+}
+
 export type ProviderQuotaSnapshot = {
   channelName: string
   builtinProvider: string
   builtinProviderLabel: string
-  currency: "USD"
+  currency: string
   balance: number | null
   totalUsed: number | null
+  isAvailable?: boolean
+  balanceBreakdown?: ProviderBalanceBreakdownItem[]
   windows: ProviderQuotaWindow[]
   fetchedAt: number
   cached: boolean

@@ -55,4 +55,15 @@ describe('preset channels', () => {
     expect(matchPreset('openai', 'https://api.openai.com/v1')?.id).toBe('openai');
     expect(matchPreset('openai', 'https://api.openai.com')?.id).toBe('openai');
   });
+
+  it('matches DeepSeek OpenAI and Anthropic presets with quota capability', () => {
+    const dsOpenAi = matchPreset('openai', 'https://api.deepseek.com/v1');
+    expect(dsOpenAi?.id).toBe('deepseek-openai');
+    expect(dsOpenAi?.capabilities?.quota).toBe(true);
+    expect(matchPreset('openai', 'https://api.deepseek.com')?.id).toBe('deepseek-openai');
+
+    const dsAnthropic = matchPreset('anthropic', 'https://api.deepseek.com/anthropic');
+    expect(dsAnthropic?.id).toBe('deepseek-anthropic');
+    expect(dsAnthropic?.capabilities?.quota).toBe(true);
+  });
 });
