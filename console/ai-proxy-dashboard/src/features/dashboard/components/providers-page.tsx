@@ -81,6 +81,7 @@ import {
 import type {
   BuiltinProviderDefinition,
   OpenAiResponsesMode,
+  PricingBillingMode,
   ProviderChannelKind,
   ProviderInfo,
   ProviderModelInfo,
@@ -121,6 +122,7 @@ export type PresetChannel = {
   capabilities?: {
     quota: boolean
     claudeCodeCompat?: boolean
+    upstreamCostReporting?: boolean
   }
   endpoints: PresetChannelEndpoint[]
 }
@@ -137,7 +139,7 @@ export const PRESET_CHANNELS: PresetChannel[] = [
     iconText: "▲",
     iconBg: "#f1f5f9",
     iconFg: "#0f172a",
-    capabilities: { quota: true },
+    capabilities: { quota: true, upstreamCostReporting: true },
     endpoints: [
       {
         type: "openai",
@@ -374,6 +376,9 @@ type ProviderFormState = {
   extraFieldsJson: string
   autoSyncModels: boolean
   claudeCodeCompat: boolean
+  billingMode: PricingBillingMode
+  discountMultiplier: string
+  preferUpstreamCost: boolean
   models: ModelRowState[]
 }
 
@@ -458,6 +463,9 @@ function createFormState(provider?: ProviderInfo, presets: readonly PresetChanne
       extraFieldsJson: "",
       autoSyncModels: defaultBuiltin?.defaultAutoSyncModels ?? false,
       claudeCodeCompat: false,
+      billingMode: "list",
+      discountMultiplier: "1",
+      preferUpstreamCost: Boolean(defaultBuiltin?.capabilities?.upstreamCostReporting),
       models: [createModelRow()],
     }
   }
@@ -508,6 +516,9 @@ function createFormState(provider?: ProviderInfo, presets: readonly PresetChanne
     })(),
     autoSyncModels: provider.autoSyncModels ?? false,
     claudeCodeCompat: provider.claudeCodeCompat ?? false,
+    billingMode: provider.pricingConfig?.billingMode ?? "list",
+    discountMultiplier: String(provider.pricingConfig?.discountMultiplier ?? 1),
+    preferUpstreamCost: provider.pricingConfig?.preferUpstreamCost ?? Boolean(matched?.capabilities?.upstreamCostReporting),
     models: provider.models.length
       ? provider.models.map((model) => createModelRow(model))
       : [createModelRow()],
@@ -588,6 +599,11 @@ function buildProviderPayload(
     autoSyncModels: state.autoSyncModels,
     // 仅对声明了 claudeCodeCompat 能力的内置适配器（如 CLIProxyAPI / CPA）且含 anthropic 协议时生效。
     claudeCodeCompat: hasAnthropic && supportsClaudeCodeCompat ? state.claudeCodeCompat : false,
+    pricingConfig: {
+      billingMode: state.billingMode,
+      discountMultiplier: state.discountMultiplier.trim() ? Number(state.discountMultiplier.trim()) : 1,
+      preferUpstreamCost: state.preferUpstreamCost,
+    },
   }
 
   const explicitHeader = primary.authHeader
@@ -1297,6 +1313,7 @@ export function ProvidersPage({
         extraFields: p.extraFields,
         autoSyncModels: p.autoSyncModels,
         claudeCodeCompat: p.claudeCodeCompat,
+        pricingConfig: p.pricingConfig,
       })),
     }
     setConfigJson(JSON.stringify(exportData, null, 2))
@@ -1420,6 +1437,7 @@ export function ProvidersPage({
                           endpoints: nextEps,
                           authHeader: "auto",
                           claudeCodeCompat: matched.capabilities?.claudeCodeCompat ? current.claudeCodeCompat : false,
+                          preferUpstreamCost: Boolean(matched.capabilities?.upstreamCostReporting),
                         }
                       })
                     }
@@ -1460,6 +1478,7 @@ export function ProvidersPage({
                       endpoints: nextEps,
                       authHeader: "auto",
                       claudeCodeCompat: preset.capabilities?.claudeCodeCompat ? current.claudeCodeCompat : false,
+                      preferUpstreamCost: Boolean(preset.capabilities?.upstreamCostReporting),
                     }
                   })
                 }}
@@ -1637,6 +1656,57 @@ export function ProvidersPage({
                 </div>
               </Field>
             ) : null}
+
+            <Field>
+              <FieldLabel>{t("providers.billingSectionLabel")}</FieldLabel>
+              <SegmentedToggle
+                value={formState.billingMode}
+                onChange={(value) => setFormState((current) => ({ ...current, billingMode: value as PricingBillingMode }))}
+                options={[
+                  { value: "list", label: t("providers.billingModeList") },
+                  { value: "actual", label: t("providers.billingModeActual") },
+                ]}
+              />
+              {formState.billingMode === "actual" ? (
+                <div className="mt-2 flex flex-col gap-2.5 rounded-[10px] border border-input bg-muted/30 p-3">
+                  <div className="grid gap-3 sm:grid-cols-2 sm:items-end">
+                    <Field>
+                      <FieldLabel htmlFor="pane-discount-multiplier">{t("providers.billingDiscountLabel")}</FieldLabel>
+                      <Input
+                        id="pane-discount-multiplier"
+                        inputMode="decimal"
+                        value={formState.discountMultiplier}
+                        onChange={(event) =>
+                          setFormState((current) => ({ ...current, discountMultiplier: event.target.value }))
+                        }
+                        placeholder="1"
+                      />
+                    </Field>
+                    <p className="text-[11.5px] leading-snug text-muted-foreground">
+                      {t("providers.billingDiscountHint")}
+                    </p>
+                  </div>
+                  <div className="flex items-start gap-2">
+                    <Checkbox
+                      id="pane-prefer-upstream-cost"
+                      checked={formState.preferUpstreamCost}
+                      onCheckedChange={(checked) =>
+                        setFormState((current) => ({ ...current, preferUpstreamCost: checked === true }))
+                      }
+                      className="mt-0.5"
+                    />
+                    <label htmlFor="pane-prefer-upstream-cost" className="cursor-pointer select-none">
+                      <span className="block text-[13px] font-medium text-foreground">
+                        {t("providers.preferUpstreamCostLabel")}
+                      </span>
+                      <span className="mt-0.5 block text-[11.5px] leading-snug text-muted-foreground">
+                        {t("providers.preferUpstreamCostHint")}
+                      </span>
+                    </label>
+                  </div>
+                </div>
+              ) : null}
+            </Field>
 
             <Field>
               <FieldLabel>{t("providers.routingVisibilityLabel")}</FieldLabel>
@@ -1831,6 +1901,15 @@ export function ProvidersPage({
                               backend-only
                             </span>
                           ) : null}
+                          {provider.pricingConfig?.billingMode === "actual" ? (
+                            <span className="rounded-md border border-border bg-secondary px-2 py-0.5 text-[10.5px] font-semibold text-foreground">
+                              {provider.pricingConfig.preferUpstreamCost
+                                ? `${t("providers.billingBadgeActual")} · ${t("providers.billingBadgeUpstream")}`
+                                : provider.pricingConfig.discountMultiplier !== 1
+                                  ? `${t("providers.billingBadgeActual")} ${provider.pricingConfig.discountMultiplier}x`
+                                  : t("providers.billingBadgeActual")}
+                            </span>
+                          ) : null}
                           {testResult ? (
                             <span
                               className="h-1.5 w-1.5 rounded-full"
@@ -1931,6 +2010,7 @@ export function ProvidersPage({
                             authHeader: "auto",
                             autoSyncModels: chosen.defaultAutoSyncModels ?? current.autoSyncModels,
                             claudeCodeCompat: chosen.capabilities?.claudeCodeCompat ? current.claudeCodeCompat : false,
+                            preferUpstreamCost: Boolean(chosen.capabilities?.upstreamCostReporting),
                           }
                         })
                       }
@@ -1977,6 +2057,7 @@ export function ProvidersPage({
                         authHeader: "auto",
                         autoSyncModels: preset.defaultAutoSyncModels ?? false,
                         claudeCodeCompat: preset.capabilities?.claudeCodeCompat ? current.claudeCodeCompat : false,
+                        preferUpstreamCost: Boolean(preset.capabilities?.upstreamCostReporting),
                       }
                     })
                   }

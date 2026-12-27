@@ -56,6 +56,7 @@ import { fetchModels, testProvider, updateModelMetadata } from "@/features/dashb
 import type {
   ConsoleModelPricing,
   GatewayModel,
+  ModelPricingBillingMode,
   ParameterMergeMode,
   TestProviderResult,
 } from "@/features/dashboard/types"
@@ -135,6 +136,7 @@ function ModelTable({
           <TableHead>{t("models.protocolsCol")}</TableHead>
           <TableHead>{t("models.paramsCol")}</TableHead>
           <TableHead>{t("models.contextLength")}</TableHead>
+          <TableHead>{t("models.billingModeLabel")}</TableHead>
           <TableHead>{t("models.inputPrice")}</TableHead>
           <TableHead>{t("models.outputPrice")}</TableHead>
           <TableHead>{t("models.cacheReadPrice")}</TableHead>
@@ -192,13 +194,43 @@ function ModelTable({
                   </Badge>
                 )}
               </TableCell>
+              <TableCell>
+                {(() => {
+                  const isActual = model.effectiveBillingMode === "actual"
+                  const mult = model.effectiveDiscountMultiplier ?? 1
+                  const label = isActual
+                    ? model.actualSource === "upstream"
+                      ? `${t("models.billingModeShortActual")} · ${t("models.billingSourceUpstream")}`
+                      : model.actualSource === "model_actual_override"
+                        ? `${t("models.billingModeShortActual")} · ${t("models.billingSourceOverride")}`
+                        : mult !== 1
+                          ? `${t("models.billingModeShortActual")} ${mult}x`
+                          : t("models.billingModeShortActual")
+                    : t("models.billingModeShortList")
+                  return (
+                    <Badge variant={isActual ? "default" : "outline"} className="text-[10.5px] font-normal">
+                      {label}
+                    </Badge>
+                  )
+                })()}
+              </TableCell>
               <TableCell className="text-muted-foreground tabular-nums">
-                <span>{formatPrice(model.pricing?.input)}</span>
-                {model.override?.pricing && (
-                  <Badge variant="secondary" className="ml-2 text-xs">
-                    {t("models.manualBadge")}
-                  </Badge>
-                )}
+                <div>
+                  <span>{formatPrice(model.pricing?.input)}</span>
+                  {model.override?.pricing && (
+                    <Badge variant="secondary" className="ml-2 text-xs">
+                      {t("models.manualBadge")}
+                    </Badge>
+                  )}
+                </div>
+                {model.effectiveBillingMode === "actual" &&
+                model.listPricing?.input != null &&
+                model.pricing?.input != null &&
+                Math.abs(model.listPricing.input - model.pricing.input) > 1e-9 ? (
+                  <div className="text-[10.5px] text-muted-foreground/75">
+                    {t("models.billingModeShortList")} {formatPrice(model.listPricing.input)}
+                  </div>
+                ) : null}
               </TableCell>
               <TableCell className="text-muted-foreground tabular-nums">{formatPrice(model.pricing?.output)}</TableCell>
               <TableCell className="text-muted-foreground tabular-nums">{formatPrice(model.pricing?.cache_read)}</TableCell>
@@ -227,6 +259,12 @@ type ModelMetadataDraft = {
   output: string
   cacheRead: string
   cacheWrite: string
+  billingMode: ModelPricingBillingMode
+  discountMultiplier: string
+  actualInput: string
+  actualOutput: string
+  actualCacheRead: string
+  actualCacheWrite: string
   protocols: Array<"openai" | "anthropic">
   defaultParamsJson: string
   paramMode: ParameterMergeMode
@@ -235,6 +273,9 @@ type ModelMetadataDraft = {
 type ParsedModelMetadataDraft = {
   context: number | null
   pricing: Partial<ConsoleModelPricing> | null
+  billingMode: ModelPricingBillingMode | null
+  discountMultiplier: number | null
+  actualPricing: Partial<ConsoleModelPricing> | null
   defaultParams: Record<string, unknown> | null
 }
 
@@ -248,7 +289,8 @@ function priceToDraft(value: number | undefined): string {
 }
 
 function createMetadataDraft(model: GatewayModel): ModelMetadataDraft {
-  const pricing = model.override?.pricing ?? model.pricing
+  const pricing = model.override?.pricing ?? model.listPricing ?? model.pricing
+  const actualPricing = model.override?.actualPricing
   const protocols = getModelProtocols(model)
   return {
     context: numberToDraft(model.override?.context ?? model.context),
@@ -256,6 +298,12 @@ function createMetadataDraft(model: GatewayModel): ModelMetadataDraft {
     output: priceToDraft(pricing?.output),
     cacheRead: priceToDraft(pricing?.cache_read),
     cacheWrite: priceToDraft(pricing?.cache_write),
+    billingMode: model.override?.billingMode ?? "inherit",
+    discountMultiplier: numberToDraft(model.override?.discountMultiplier),
+    actualInput: priceToDraft(actualPricing?.input),
+    actualOutput: priceToDraft(actualPricing?.output),
+    actualCacheRead: priceToDraft(actualPricing?.cache_read),
+    actualCacheWrite: priceToDraft(actualPricing?.cache_write),
     protocols: [...protocols],
     defaultParamsJson:
       model.defaultParams && Object.keys(model.defaultParams).length > 0
@@ -286,15 +334,15 @@ function parseOptionalNumber(
   return numeric
 }
 
-function buildPricingDraft(
-  draft: ModelMetadataDraft,
+function buildPricingDraftFromFields(
+  fields: { input: string; output: string; cacheRead: string; cacheWrite: string },
   t: (key: string, options?: Record<string, unknown>) => string,
 ): Partial<ConsoleModelPricing> | null {
   const pricing = {
-    input: parseOptionalNumber(draft.input, t("models.inputPrice"), t, { min: 0 }),
-    output: parseOptionalNumber(draft.output, t("models.outputPrice"), t, { min: 0 }),
-    cache_read: parseOptionalNumber(draft.cacheRead, t("models.cacheReadPrice"), t, { min: 0 }),
-    cache_write: parseOptionalNumber(draft.cacheWrite, t("models.cacheWritePrice"), t, { min: 0 }),
+    input: parseOptionalNumber(fields.input, t("models.inputPrice"), t, { min: 0 }),
+    output: parseOptionalNumber(fields.output, t("models.outputPrice"), t, { min: 0 }),
+    cache_read: parseOptionalNumber(fields.cacheRead, t("models.cacheReadPrice"), t, { min: 0 }),
+    cache_write: parseOptionalNumber(fields.cacheWrite, t("models.cacheWritePrice"), t, { min: 0 }),
   }
   if (pricing.input == null && pricing.output == null && pricing.cache_read == null && pricing.cache_write == null) {
     return null
@@ -332,9 +380,28 @@ function parseMetadataDraft(
   t: (key: string, options?: Record<string, unknown>) => string,
 ): ParsedModelMetadataDraft {
   const context = parseOptionalNumber(draft.context, t("models.contextLength"), t, { integer: true, min: 1 })
-  const pricing = buildPricingDraft(draft, t)
+  const pricing = buildPricingDraftFromFields(
+    { input: draft.input, output: draft.output, cacheRead: draft.cacheRead, cacheWrite: draft.cacheWrite },
+    t,
+  )
+  const actualPricing = buildPricingDraftFromFields(
+    {
+      input: draft.actualInput,
+      output: draft.actualOutput,
+      cacheRead: draft.actualCacheRead,
+      cacheWrite: draft.actualCacheWrite,
+    },
+    t,
+  )
+  const discountMultiplier = parseOptionalNumber(
+    draft.discountMultiplier,
+    t("models.discountMultiplierLabel"),
+    t,
+    { min: 0 },
+  )
+  const billingMode: ModelPricingBillingMode | null = draft.billingMode === "inherit" ? null : draft.billingMode
   const defaultParams = parseParamsJson(draft.defaultParamsJson)
-  return { context, pricing, defaultParams }
+  return { context, pricing, billingMode, discountMultiplier, actualPricing, defaultParams }
 }
 
 function LoadingSkeleton() {
@@ -375,6 +442,12 @@ export function ModelsPage({
     output: "",
     cacheRead: "",
     cacheWrite: "",
+    billingMode: "inherit",
+    discountMultiplier: "",
+    actualInput: "",
+    actualOutput: "",
+    actualCacheRead: "",
+    actualCacheWrite: "",
     protocols: ["openai"],
     defaultParamsJson: "",
     paramMode: "default",
@@ -485,6 +558,9 @@ export function ModelsPage({
       const updated = await updateModelMetadata(editDialogModel.channelName, editDialogModel.id, {
         context: parsedDraft.context,
         pricing: parsedDraft.pricing,
+        billingMode: parsedDraft.billingMode,
+        discountMultiplier: parsedDraft.discountMultiplier,
+        actualPricing: parsedDraft.actualPricing,
         ...(sendProtocols !== undefined ? { protocols: sendProtocols } : {}),
         defaultParams: parsedDraft.defaultParams,
         paramMode: parsedDraft.defaultParams ? editDraft.paramMode : null,
@@ -784,6 +860,9 @@ export function ModelsPage({
                 />
               </FieldContent>
             </Field>
+            <Field className="md:col-span-2">
+              <div className="text-xs font-semibold text-foreground/80">{t("models.listPricingSection")}</div>
+            </Field>
             <Field>
               <FieldLabel htmlFor="model-input-price-override">{t("models.inputPrice")}</FieldLabel>
               <FieldContent>
@@ -831,6 +910,80 @@ export function ModelsPage({
                   onChange={(event) => setEditDraft((current) => ({ ...current, cacheWrite: event.target.value }))}
                 />
               </FieldContent>
+            </Field>
+            <Field>
+              <FieldLabel>{t("models.billingModeLabel")}</FieldLabel>
+              <Select
+                value={editDraft.billingMode}
+                onValueChange={(v) => setEditDraft((cur) => ({ ...cur, billingMode: v as ModelPricingBillingMode }))}
+              >
+                <SelectTrigger className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectGroup>
+                    <SelectItem value="inherit">{t("models.billingModeInherit")}</SelectItem>
+                    <SelectItem value="list">{t("models.billingModeList")}</SelectItem>
+                    <SelectItem value="actual">{t("models.billingModeActual")}</SelectItem>
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="model-discount-multiplier">{t("models.discountMultiplierLabel")}</FieldLabel>
+              <Input
+                id="model-discount-multiplier"
+                inputMode="decimal"
+                placeholder={String(editDialogModel?.channelDiscountMultiplier ?? 1)}
+                value={editDraft.discountMultiplier}
+                onChange={(event) => setEditDraft((current) => ({ ...current, discountMultiplier: event.target.value }))}
+              />
+              <FieldDescription>
+                {t("models.discountMultiplierHint", { rate: editDialogModel?.channelDiscountMultiplier ?? 1 })}
+              </FieldDescription>
+            </Field>
+            <Field className="md:col-span-2">
+              <div className="text-xs font-semibold text-foreground/80">{t("models.actualPricingSection")}</div>
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="model-actual-input-price">{t("models.inputPrice")}</FieldLabel>
+              <Input
+                id="model-actual-input-price"
+                inputMode="decimal"
+                placeholder={t("models.emptyMeansAuto")}
+                value={editDraft.actualInput}
+                onChange={(event) => setEditDraft((current) => ({ ...current, actualInput: event.target.value }))}
+              />
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="model-actual-output-price">{t("models.outputPrice")}</FieldLabel>
+              <Input
+                id="model-actual-output-price"
+                inputMode="decimal"
+                placeholder={t("models.emptyMeansAuto")}
+                value={editDraft.actualOutput}
+                onChange={(event) => setEditDraft((current) => ({ ...current, actualOutput: event.target.value }))}
+              />
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="model-actual-cache-read-price">{t("models.cacheReadPrice")}</FieldLabel>
+              <Input
+                id="model-actual-cache-read-price"
+                inputMode="decimal"
+                placeholder={t("models.emptyMeansAuto")}
+                value={editDraft.actualCacheRead}
+                onChange={(event) => setEditDraft((current) => ({ ...current, actualCacheRead: event.target.value }))}
+              />
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="model-actual-cache-write-price">{t("models.cacheWritePrice")}</FieldLabel>
+              <Input
+                id="model-actual-cache-write-price"
+                inputMode="decimal"
+                placeholder={t("models.emptyMeansAuto")}
+                value={editDraft.actualCacheWrite}
+                onChange={(event) => setEditDraft((current) => ({ ...current, actualCacheWrite: event.target.value }))}
+              />
             </Field>
             <Field>
               <FieldLabel>{t("models.paramModeLabel")}</FieldLabel>

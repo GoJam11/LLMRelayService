@@ -10,6 +10,7 @@ import type {
   ConsoleRequestDetail,
   ConsoleSession,
   ConsoleUsageStatsPayload,
+  CostViewMode,
   GatewayCorsSettings,
   GatewayCorsSettingsPayload,
   GatewayFailoverPolicy,
@@ -79,6 +80,7 @@ export function fetchRequests(
     search?: string;
     status?: string;
     cache?: string;
+    cost_mode?: CostViewMode;
   },
   sortBy?: RequestSortKey,
   sortOrder?: SortDirection,
@@ -92,6 +94,7 @@ export function fetchRequests(
   if (filters?.search) params.set('search', filters.search);
   if (filters?.status) params.set('status', filters.status);
   if (filters?.cache) params.set('cache', filters.cache);
+  if (filters?.cost_mode) params.set('cost_mode', filters.cost_mode);
   if (sortBy) params.set('sort_by', sortBy);
   if (sortOrder) params.set('sort_order', sortOrder);
 
@@ -105,11 +108,14 @@ export function fetchUsageStats(query?: URLSearchParams): Promise<ConsoleUsageSt
 
 export function fetchRequestDetail(
   requestId: string,
-  options?: { full?: boolean; signal?: AbortSignal },
+  options?: { full?: boolean; costMode?: CostViewMode; signal?: AbortSignal },
 ): Promise<ConsoleRequestDetail> {
-  const qs = options?.full ? "?full=true" : ""
+  const params = new URLSearchParams()
+  if (options?.full) params.set("full", "true")
+  if (options?.costMode) params.set("cost_mode", options.costMode)
+  const qs = params.toString()
   return requestJson(
-    `/__console/api/requests/${encodeURIComponent(requestId)}${qs}`,
+    `/__console/api/requests/${encodeURIComponent(requestId)}${qs ? `?${qs}` : ""}`,
     options?.signal ? { signal: options.signal } : undefined,
   )
 }

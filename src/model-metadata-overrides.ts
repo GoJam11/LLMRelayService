@@ -2,6 +2,7 @@ import { and, eq } from 'drizzle-orm';
 import { createDbClient } from './db/client';
 import { modelMetadataOverrides } from './db/schema';
 import type { ModelPricing } from './catalog-db';
+import type { ModelPricingBillingMode } from './pricing';
 
 const db = createDbClient();
 const storeReady = Promise.resolve();
@@ -11,6 +12,9 @@ export interface ModelMetadataOverride {
   modelId: string;
   context?: number;
   pricing?: ModelPricing;
+  billingMode?: ModelPricingBillingMode;
+  discountMultiplier?: number;
+  actualPricing?: ModelPricing;
   createdAt: number;
   updatedAt: number;
 }
@@ -18,6 +22,15 @@ export interface ModelMetadataOverride {
 export interface ModelMetadataOverrideInput {
   context?: number | null;
   pricing?: Partial<ModelPricing> | null;
+  billingMode?: ModelPricingBillingMode | null;
+  discountMultiplier?: number | null;
+  actualPricing?: Partial<ModelPricing> | null;
+}
+
+interface StoredModelPricingConfig {
+  billingMode?: ModelPricingBillingMode;
+  discountMultiplier?: number;
+  actualPricing?: ModelPricing;
 }
 
 function parsePricing(value: string | null): ModelPricing | undefined {
@@ -40,12 +53,53 @@ function parsePricing(value: string | null): ModelPricing | undefined {
   }
 }
 
+function parseStoredPricingConfig(value: string | null | undefined): StoredModelPricingConfig {
+  if (!value || !value.trim()) return {};
+  try {
+    const parsed = JSON.parse(value) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const result: StoredModelPricingConfig = {};
+    if (parsed.billingMode === 'list' || parsed.billingMode === 'actual') {
+      result.billingMode = parsed.billingMode;
+    }
+    if (typeof parsed.discountMultiplier === 'number' && Number.isFinite(parsed.discountMultiplier) && parsed.discountMultiplier >= 0) {
+      result.discountMultiplier = parsed.discountMultiplier;
+    }
+    if (parsed.actualPricing && typeof parsed.actualPricing === 'object' && !Array.isArray(parsed.actualPricing)) {
+      const actual = parsePricing(JSON.stringify(parsed.actualPricing));
+      if (actual) result.actualPricing = actual;
+    }
+    return result;
+  } catch {
+    return {};
+  }
+}
+
+function serializeStoredPricingConfig(config: StoredModelPricingConfig): string | null {
+  const payload: StoredModelPricingConfig = {};
+  if (config.billingMode === 'list' || config.billingMode === 'actual') {
+    payload.billingMode = config.billingMode;
+  }
+  if (typeof config.discountMultiplier === 'number' && Number.isFinite(config.discountMultiplier) && config.discountMultiplier >= 0) {
+    payload.discountMultiplier = config.discountMultiplier;
+  }
+  if (config.actualPricing) {
+    payload.actualPricing = config.actualPricing;
+  }
+  return Object.keys(payload).length > 0 ? JSON.stringify(payload) : null;
+}
+
 function rowToOverride(row: typeof modelMetadataOverrides.$inferSelect): ModelMetadataOverride {
+  const pricing = parsePricing(row.pricingJson);
+  const pricingConfig = parseStoredPricingConfig(row.pricingConfigJson);
   return {
     channelName: row.channelName,
     modelId: row.modelId,
     ...(row.contextWindow != null ? { context: row.contextWindow } : {}),
-    ...(parsePricing(row.pricingJson) ? { pricing: parsePricing(row.pricingJson) } : {}),
+    ...(pricing ? { pricing } : {}),
+    ...(pricingConfig.billingMode ? { billingMode: pricingConfig.billingMode } : {}),
+    ...(pricingConfig.discountMultiplier != null ? { discountMultiplier: pricingConfig.discountMultiplier } : {}),
+    ...(pricingConfig.actualPricing ? { actualPricing: pricingConfig.actualPricing } : {}),
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };
@@ -77,7 +131,22 @@ function normalizeOptionalPrice(value: unknown, fieldName: string): number | und
   return numeric;
 }
 
-function normalizePricing(value: Partial<ModelPricing> | null | undefined): ModelPricing | undefined {
+function normalizeDiscountMultiplier(value: unknown): number | undefined {
+  if (value == null || value === '') return undefined;
+  const numeric = Number(value);
+  if (!Number.isFinite(numeric) || numeric < 0 || numeric > 100) {
+    throw new Error('discountMultiplier 必须是 0 到 100 之间的数字');
+  }
+  return numeric;
+}
+
+function normalizeBillingMode(value: unknown): ModelPricingBillingMode | undefined {
+  if (value == null || value === '' || value === 'inherit') return undefined;
+  if (value === 'list' || value === 'actual') return value;
+  throw new Error('billingMode 必须是 inherit、list 或 actual');
+}
+
+function normalizePricing(value: Partial<ModelPricing> | null | undefined, label = '自定义价格'): ModelPricing | undefined {
   if (value == null) return undefined;
   const input = normalizeOptionalPrice(value.input, 'pricing.input');
   const output = normalizeOptionalPrice(value.output, 'pricing.output');
@@ -88,7 +157,7 @@ function normalizePricing(value: Partial<ModelPricing> | null | undefined): Mode
     return undefined;
   }
   if (input == null || output == null) {
-    throw new Error('自定义价格必须同时填写 input 和 output');
+    throw new Error(`${label}必须同时填写 input 和 output`);
   }
 
   return {
@@ -136,10 +205,31 @@ export async function upsertModelMetadataOverride(
   await storeReady;
   const normalizedChannelName = normalizeRequiredString(channelName, 'channelName');
   const normalizedModelId = normalizeRequiredString(modelId, 'modelId');
-  const context = normalizeOptionalContext(input.context);
-  const pricing = normalizePricing(input.pricing);
+  const existing = await getModelMetadataOverride(normalizedChannelName, normalizedModelId);
 
-  if (context == null && pricing == null) {
+  const hasContext = Object.prototype.hasOwnProperty.call(input, 'context');
+  const hasPricing = Object.prototype.hasOwnProperty.call(input, 'pricing');
+  const hasBillingMode = Object.prototype.hasOwnProperty.call(input, 'billingMode');
+  const hasDiscountMultiplier = Object.prototype.hasOwnProperty.call(input, 'discountMultiplier');
+  const hasActualPricing = Object.prototype.hasOwnProperty.call(input, 'actualPricing');
+
+  const context = hasContext ? normalizeOptionalContext(input.context) : existing?.context;
+  const pricing = hasPricing ? normalizePricing(input.pricing, '自定义价格') : existing?.pricing;
+  const billingMode = hasBillingMode ? normalizeBillingMode(input.billingMode) : existing?.billingMode;
+  const discountMultiplier = hasDiscountMultiplier
+    ? normalizeDiscountMultiplier(input.discountMultiplier)
+    : existing?.discountMultiplier;
+  const actualPricing = hasActualPricing
+    ? normalizePricing(input.actualPricing, '渠道实际单价')
+    : existing?.actualPricing;
+
+  const pricingConfigJson = serializeStoredPricingConfig({
+    billingMode,
+    discountMultiplier,
+    actualPricing,
+  });
+
+  if (context == null && pricing == null && pricingConfigJson == null) {
     await deleteModelMetadataOverride(normalizedChannelName, normalizedModelId);
     return null;
   }
@@ -151,6 +241,7 @@ export async function upsertModelMetadataOverride(
       modelId: normalizedModelId,
       contextWindow: context ?? null,
       pricingJson: pricing ? JSON.stringify(pricing) : null,
+      pricingConfigJson,
       createdAt: now,
       updatedAt: now,
     })
@@ -159,6 +250,7 @@ export async function upsertModelMetadataOverride(
       set: {
         contextWindow: context ?? null,
         pricingJson: pricing ? JSON.stringify(pricing) : null,
+        pricingConfigJson,
         updatedAt: now,
       },
     })

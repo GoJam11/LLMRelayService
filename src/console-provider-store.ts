@@ -2,6 +2,7 @@ import { asc, eq } from 'drizzle-orm';
 import { randomUUID } from 'crypto';
 import { createDbClient } from './db/client';
 import { consoleProviders } from './db/schema';
+import type { ProviderPricingConfig } from './pricing';
 
 type UpstreamType = 'anthropic' | 'openai';
 type RouteAuthHeader = 'x-api-key' | 'authorization';
@@ -35,6 +36,7 @@ interface ConfigEntry {
   enabled?: boolean;
   routingVisibility?: RoutingVisibility;
   extraFields?: Record<string, unknown>;
+  pricingConfig?: ProviderPricingConfig;
   providerUuid?: string;
   builtinProvider?: string | null;
   autoSyncModels?: boolean;
@@ -117,6 +119,43 @@ function serializeEndpointsJson(endpoints: ProviderProtocolEndpoint[] | undefine
   );
 }
 
+function parsePricingConfigJson(value: string | null | undefined): ProviderPricingConfig | undefined {
+  if (!value || !value.trim()) return undefined;
+  try {
+    const parsed = JSON.parse(value);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return undefined;
+    const record = parsed as Record<string, unknown>;
+    const result: ProviderPricingConfig = {};
+    if (record.billingMode === 'list' || record.billingMode === 'actual') {
+      result.billingMode = record.billingMode;
+    }
+    if (typeof record.discountMultiplier === 'number' && Number.isFinite(record.discountMultiplier) && record.discountMultiplier >= 0) {
+      result.discountMultiplier = record.discountMultiplier;
+    }
+    if (typeof record.preferUpstreamCost === 'boolean') {
+      result.preferUpstreamCost = record.preferUpstreamCost;
+    }
+    return Object.keys(result).length > 0 ? result : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function serializePricingConfigJson(config: ProviderPricingConfig | undefined): string {
+  if (!config) return '';
+  const payload: ProviderPricingConfig = {};
+  if (config.billingMode === 'list' || config.billingMode === 'actual') {
+    payload.billingMode = config.billingMode;
+  }
+  if (typeof config.discountMultiplier === 'number' && Number.isFinite(config.discountMultiplier) && config.discountMultiplier >= 0) {
+    payload.discountMultiplier = config.discountMultiplier;
+  }
+  if (typeof config.preferUpstreamCost === 'boolean') {
+    payload.preferUpstreamCost = config.preferUpstreamCost;
+  }
+  return Object.keys(payload).length > 0 ? JSON.stringify(payload) : '';
+}
+
 function getPrimaryEndpoint(entry: ConfigEntry): { type: UpstreamType; targetBaseUrl: string } {
   const first = entry.endpoints?.[0];
   return {
@@ -154,6 +193,9 @@ function rowToConfigEntry(row: typeof consoleProviders.$inferSelect): ConfigEntr
     ...(row.extraFieldsJson && row.extraFieldsJson.trim()
       ? { extraFields: JSON.parse(row.extraFieldsJson) as Record<string, unknown> }
       : {}),
+    ...(parsePricingConfigJson(row.pricingConfigJson)
+      ? { pricingConfig: parsePricingConfigJson(row.pricingConfigJson) }
+      : {}),
     providerUuid: row.providerUuid || '',
     ...(row.builtinProvider ? { builtinProvider: row.builtinProvider } : {}),
     ...(row.autoSyncModels === 1 ? { autoSyncModels: true } : {}),
@@ -178,6 +220,7 @@ function serializeEntry(channelName: string, entry: ConfigEntry, now = Date.now(
     extraFieldsJson: entry.extraFields && Object.keys(entry.extraFields).length > 0
       ? JSON.stringify(entry.extraFields)
       : '',
+    pricingConfigJson: serializePricingConfigJson(entry.pricingConfig),
     routingVisibility: entry.routingVisibility ?? 'direct',
     enabled: entry.enabled !== false ? 1 : 0,
     autoSyncModels: entry.autoSyncModels ? 1 : 0,
@@ -236,6 +279,7 @@ export async function upsertConsoleProviderEntry(channelName: string, entry: Con
         extraFieldsJson: entry.extraFields && Object.keys(entry.extraFields).length > 0
           ? JSON.stringify(entry.extraFields)
           : '',
+        pricingConfigJson: serializePricingConfigJson(entry.pricingConfig),
         routingVisibility: entry.routingVisibility ?? 'direct',
         enabled: entry.enabled !== false ? 1 : 0,
         autoSyncModels: entry.autoSyncModels ? 1 : 0,
@@ -267,6 +311,7 @@ export async function updateConsoleProviderEntry(currentChannelName: string, nex
       extraFieldsJson: entry.extraFields && Object.keys(entry.extraFields).length > 0
         ? JSON.stringify(entry.extraFields)
         : '',
+      pricingConfigJson: serializePricingConfigJson(entry.pricingConfig),
       routingVisibility: entry.routingVisibility ?? 'direct',
       providerUuid: existingUuid,
       enabled: entry.enabled !== false ? 1 : 0,

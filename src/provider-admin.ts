@@ -23,8 +23,18 @@ import {
 import { resolveBuiltinProviderForConfig } from './builtin-providers';
 import { fetchProviderQuota } from './provider-quota';
 import { ensureModelCatalogLoaded, lookupModelContext } from './model-catalog';
-import { ensurePricingLoaded, getModelPricing } from './pricing';
-import { getModelOverrideKey, listModelMetadataOverrides, upsertModelMetadataOverride } from './model-metadata-overrides';
+import {
+  computeDualPricingForModel,
+  ensurePricingLoaded,
+  getModelPricing,
+  resolveEffectivePricingPolicy,
+} from './pricing';
+import {
+  getModelOverrideKey,
+  listModelMetadataOverrides,
+  upsertModelMetadataOverride,
+  type ModelMetadataOverride,
+} from './model-metadata-overrides';
 import { fetchUpstreamModelIds } from './upstream-models';
 
 export type AdminStatus = 200 | 400 | 404 | 502;
@@ -45,21 +55,45 @@ const PROVIDER_TEST_TIMEOUT_MS = 30000;
 
 function enrichModel<T extends ModelInfo | UnifiedModelInfo>(
   model: T,
-  overrides: Map<string, { context?: number; pricing?: unknown; updatedAt: number }>,
+  overrides: Map<string, ModelMetadataOverride>,
 ) {
   const override = overrides.get(getModelOverrideKey(model.channelName, model.id));
-  const pricing = override?.pricing ?? getModelPricing(model.id);
+  const channel = getProviderConfig(model.channelName);
+  const builtin = channel
+    ? resolveBuiltinProviderForConfig({
+        ...channel,
+        endpoints: getProviderEndpoints(channel),
+      })
+    : null;
+  const listPricing = override?.pricing ?? getModelPricing(model.id);
+  const policy = resolveEffectivePricingPolicy(
+    channel?.pricingConfig,
+    override,
+    { preferUpstreamCost: Boolean(builtin?.capabilities.upstreamCostReporting) },
+  );
+  const dual = computeDualPricingForModel(listPricing, policy);
   const context = override?.context ?? model.context ?? lookupModelContext(model.id);
 
   return {
     ...model,
     context,
-    ...(pricing ? { pricing } : {}),
+    ...(dual.effectivePricing ? { pricing: dual.effectivePricing } : {}),
+    ...(dual.listPricing ? { listPricing: dual.listPricing } : {}),
+    ...(dual.actualPricing ? { actualPricing: dual.actualPricing } : {}),
+    effectiveBillingMode: dual.effectiveBillingMode,
+    channelBillingMode: channel?.pricingConfig?.billingMode === 'actual' ? 'actual' : 'list',
+    effectiveDiscountMultiplier: dual.effectiveDiscountMultiplier,
+    channelDiscountMultiplier: channel?.pricingConfig?.discountMultiplier ?? 1,
+    preferUpstreamCost: policy.preferUpstreamCost,
+    actualSource: dual.actualSource,
     ...(override
       ? {
           override: {
             ...(override.context != null ? { context: override.context } : {}),
             ...(override.pricing ? { pricing: override.pricing } : {}),
+            ...(override.billingMode ? { billingMode: override.billingMode } : {}),
+            ...(override.discountMultiplier != null ? { discountMultiplier: override.discountMultiplier } : {}),
+            ...(override.actualPricing ? { actualPricing: override.actualPricing } : {}),
             updatedAt: override.updatedAt,
           },
         }
@@ -104,7 +138,12 @@ export async function setChannelModelMetadata(
   const hasModelConfigPatch =
     'protocols' in record || 'defaultParams' in record || 'paramMode' in record;
   const hasOverridePatch =
-    'context' in record || 'pricing' in record || !hasModelConfigPatch;
+    'context' in record ||
+    'pricing' in record ||
+    'billingMode' in record ||
+    'discountMultiplier' in record ||
+    'actualPricing' in record ||
+    !hasModelConfigPatch;
 
   try {
     if (hasModelConfigPatch) {
@@ -129,25 +168,14 @@ export async function setChannelModelMetadata(
     const refreshedModel =
       getUnifiedChannelModels().find((item) => item.channelName === channelName && item.id === modelId) ??
       existingUnified;
-    const pricing = override?.pricing ?? getModelPricing(refreshedModel.id);
-    const context = override?.context ?? refreshedModel.context ?? lookupModelContext(refreshedModel.id);
+    const overridesMap = new Map<string, ModelMetadataOverride>();
+    if (override) {
+      overridesMap.set(getModelOverrideKey(channelName, modelId), override);
+    }
 
     return {
       status: 200,
-      body: {
-        ...refreshedModel,
-        context,
-        ...(pricing ? { pricing } : {}),
-        ...(override
-          ? {
-              override: {
-                ...(override.context != null ? { context: override.context } : {}),
-                ...(override.pricing ? { pricing: override.pricing } : {}),
-                updatedAt: override.updatedAt,
-              },
-            }
-          : {}),
-      },
+      body: enrichModel(refreshedModel, overridesMap),
     };
   } catch (error) {
     return { status: 400, body: { error: error instanceof Error ? error.message : String(error) } };

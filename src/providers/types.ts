@@ -19,6 +19,10 @@ export interface UsageData {
   reasoning_output_tokens: number;
   ephemeral_5m_input_tokens: number;
   ephemeral_1h_input_tokens: number;
+  /** 上游响应实报的实际金额（USD），如 Vercel AI Gateway 的 `gateway_cost` / `cost`。 */
+  upstream_cost?: number;
+  /** 上游响应实报的 API 正价金额（USD），如 Vercel AI Gateway 的 `market_cost`。 */
+  upstream_market_cost?: number;
   estimated?: boolean;
 }
 

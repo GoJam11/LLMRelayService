@@ -465,6 +465,29 @@ function transformResponse(response: Response): Response {
   return response;
 }
 
+function parseOptionalNonNegativeNumber(value: unknown): number | undefined {
+  if (typeof value === 'number') {
+    return Number.isFinite(value) && value >= 0 ? value : undefined;
+  }
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (!trimmed) return undefined;
+    const parsed = Number(trimmed);
+    return Number.isFinite(parsed) && parsed >= 0 ? parsed : undefined;
+  }
+  return undefined;
+}
+
+function applyUpstreamCostFields(usage: Record<string, any> | null | undefined, result: UsageData): void {
+  if (!usage || typeof usage !== 'object') return;
+  const actualCost =
+    parseOptionalNonNegativeNumber(usage.gateway_cost) ??
+    parseOptionalNonNegativeNumber(usage.cost);
+  if (actualCost !== undefined) result.upstream_cost = actualCost;
+  const marketCost = parseOptionalNonNegativeNumber(usage.market_cost);
+  if (marketCost !== undefined) result.upstream_market_cost = marketCost;
+}
+
 function parseUsage(body: string): UsageData {
   const result = createEmptyUsage();
   if (!body) return result;
@@ -484,6 +507,7 @@ function parseUsage(body: string): UsageData {
           result.ephemeral_5m_input_tokens = usage.cache_creation.ephemeral_5m_input_tokens ?? 0;
           result.ephemeral_1h_input_tokens = usage.cache_creation.ephemeral_1h_input_tokens ?? 0;
         }
+        applyUpstreamCostFields(usage, result);
         finalizeUsageTotals(result);
       }
       return result;
@@ -516,6 +540,7 @@ function parseUsage(body: string): UsageData {
             result.ephemeral_5m_input_tokens = usage.cache_creation.ephemeral_5m_input_tokens ?? 0;
             result.ephemeral_1h_input_tokens = usage.cache_creation.ephemeral_1h_input_tokens ?? 0;
           }
+          applyUpstreamCostFields(usage, result);
           finalizeUsageTotals(result);
         }
       }
@@ -524,6 +549,7 @@ function parseUsage(body: string): UsageData {
         if (json.usage?.output_tokens != null) result.output_tokens = json.usage.output_tokens;
         if (json.usage?.cache_creation_input_tokens != null) result.cache_creation_input_tokens = json.usage.cache_creation_input_tokens;
         if (json.usage?.cache_read_input_tokens != null) result.cache_read_input_tokens = json.usage.cache_read_input_tokens;
+        applyUpstreamCostFields(json.usage, result);
         finalizeUsageTotals(result);
       }
     } catch {}

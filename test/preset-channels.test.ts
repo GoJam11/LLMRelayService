@@ -25,6 +25,7 @@ describe('preset channels', () => {
       expect(frontend?.suggestedName).toBe(backend.suggestedName);
       expect(frontend?.capabilities?.quota).toBe(backend.capabilities.quota);
       expect(frontend?.capabilities?.claudeCodeCompat ?? false).toBe(backend.capabilities.claudeCodeCompat ?? false);
+      expect(frontend?.capabilities?.upstreamCostReporting ?? false).toBe(backend.capabilities.upstreamCostReporting ?? false);
       expect(frontend?.matchBaseUrls ?? []).toEqual([...(backend.matchBaseUrls ?? [])]);
       expect(frontend?.endpoints.map((ep) => ({
         type: ep.type,
@@ -40,10 +41,11 @@ describe('preset channels', () => {
     }
   });
 
-  it('matches Vercel AI Gateway preset for both OpenAI and Anthropic endpoints with quota capability', () => {
+  it('matches Vercel AI Gateway preset for both OpenAI and Anthropic endpoints with quota and upstream cost reporting capabilities', () => {
     const openaiMatch = matchPreset('openai', 'https://ai-gateway.vercel.sh/v1/');
     expect(openaiMatch?.id).toBe('vercel');
     expect(openaiMatch?.capabilities?.quota).toBe(true);
+    expect(openaiMatch?.capabilities?.upstreamCostReporting).toBe(true);
 
     const anthropicMatch = matchPreset('anthropic', 'https://ai-gateway.vercel.sh');
     expect(anthropicMatch?.id).toBe('vercel');

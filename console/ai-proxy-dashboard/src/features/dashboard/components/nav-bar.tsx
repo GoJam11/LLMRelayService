@@ -17,6 +17,7 @@ import {
 import { useTranslation } from "react-i18next"
 
 import { useTheme } from "@/components/theme-provider"
+import { setCostMode, useCostMode, type CostViewMode } from "@/lib/cost-mode"
 import { setCurrency, useCurrency, type Currency } from "@/lib/currency"
 import { cn } from "@/lib/utils"
 
@@ -319,7 +320,13 @@ export function TopHeader({
 }) {
   const { t } = useTranslation()
   const { currency, usdToCnyRate } = useCurrency()
+  const costMode = useCostMode()
   const currencyOptions: Currency[] = ["USD", "CNY"]
+  const costModeOptions: Array<{ value: CostViewMode; label: string }> = [
+    { value: "configured", label: t("nav.costModeConfigured") },
+    { value: "list", label: t("nav.costModeList") },
+    { value: "actual", label: t("nav.costModeActual") },
+  ]
 
   return (
     <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-border bg-card px-4 lg:px-6">
@@ -351,6 +358,30 @@ export function TopHeader({
       </div>
 
       <div className="flex shrink-0 items-center gap-2.5">
+        <div
+          role="group"
+          aria-label={t("nav.costModeLabel")}
+          title={t("nav.costModeHint")}
+          className="hidden h-7 items-center rounded-md border border-border bg-secondary p-0.5 text-[11px] font-semibold sm:flex"
+        >
+          {costModeOptions.map((option) => (
+            <button
+              key={option.value}
+              type="button"
+              aria-pressed={costMode === option.value}
+              onClick={() => setCostMode(option.value)}
+              className={cn(
+                "h-full rounded-[4px] px-2 transition-colors",
+                costMode === option.value
+                  ? "bg-card text-foreground shadow-xs"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              {option.label}
+            </button>
+          ))}
+        </div>
+
         <div
           role="group"
           aria-label={t("nav.currencyLabel")}

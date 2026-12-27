@@ -115,6 +115,19 @@ function parseUsage(body: string): UsageData {
   return result;
 }
 
+function parseOptionalNonNegativeNumber(value: unknown): number | undefined {
+  if (typeof value === 'number') {
+    return Number.isFinite(value) && value >= 0 ? value : undefined;
+  }
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (!trimmed) return undefined;
+    const parsed = Number(trimmed);
+    return Number.isFinite(parsed) && parsed >= 0 ? parsed : undefined;
+  }
+  return undefined;
+}
+
 function isOpenAiRecord(value: unknown): value is Record<string, any> {
   return !!value && typeof value === 'object' && !Array.isArray(value);
 }
@@ -150,6 +163,30 @@ function applyOpenAiPayload(json: Record<string, any>, result: UsageData): void 
   }
 
   const usage = isOpenAiRecord(payload.usage) ? payload.usage : null;
+  const gatewayMeta = isOpenAiRecord(payload.provider_metadata?.gateway)
+    ? payload.provider_metadata.gateway
+    : isOpenAiRecord(choices[0]?.message?.provider_metadata?.gateway)
+      ? choices[0].message.provider_metadata.gateway
+      : isOpenAiRecord(choices[0]?.delta?.provider_metadata?.gateway)
+        ? choices[0].delta.provider_metadata.gateway
+        : null;
+
+  const parsedActualCost =
+    parseOptionalNonNegativeNumber(usage?.gateway_cost) ??
+    parseOptionalNonNegativeNumber(usage?.cost) ??
+    parseOptionalNonNegativeNumber(gatewayMeta?.gatewayCost) ??
+    parseOptionalNonNegativeNumber(gatewayMeta?.cost);
+  if (parsedActualCost !== undefined) {
+    result.upstream_cost = parsedActualCost;
+  }
+
+  const parsedMarketCost =
+    parseOptionalNonNegativeNumber(usage?.market_cost) ??
+    parseOptionalNonNegativeNumber(gatewayMeta?.marketCost);
+  if (parsedMarketCost !== undefined) {
+    result.upstream_market_cost = parsedMarketCost;
+  }
+
   if (!usage) return;
 
   if (typeof usage.input_tokens === 'number') result.input_tokens = usage.input_tokens;

@@ -12,6 +12,7 @@ import {
 import type {
   ConsoleRequestListItem,
 } from "@/features/dashboard/types"
+import { useCostMode } from "@/lib/cost-mode"
 
 export interface RequestFilters {
   route?: string;
@@ -36,6 +37,7 @@ export function useDashboardData(onUnauthorized: () => void) {
     models: [],
     clients: [],
   })
+  const costMode = useCostMode()
   const loadIdRef = useRef(0)
 
   // Refs 保存最新的可变值，供稳定回调读取，避免闭包捕获旧值
@@ -44,6 +46,7 @@ export function useDashboardData(onUnauthorized: () => void) {
   const sortByRef = useRef<RequestSortKey>('created_at')
   const sortOrderRef = useRef<SortDirection>('desc')
   const latestFiltersRef = useRef<RequestFilters>({})
+  const costModeRef = useRef(costMode)
   const onUnauthorizedRef = useRef(onUnauthorized)
 
   // 每次渲染同步 refs
@@ -51,6 +54,7 @@ export function useDashboardData(onUnauthorized: () => void) {
   offsetRef.current = offset
   sortByRef.current = sortBy
   sortOrderRef.current = sortOrder
+  costModeRef.current = costMode
   onUnauthorizedRef.current = onUnauthorized
 
   // 加载筛选选项（稳定引用）
@@ -104,7 +108,7 @@ export function useDashboardData(onUnauthorized: () => void) {
         const data = await fetchRequests(
           requestLimit,
           requestOffset,
-          requestFilters,
+          { ...requestFilters, cost_mode: costModeRef.current },
           requestSortBy,
           requestSortOrder,
         )
@@ -135,6 +139,15 @@ export function useDashboardData(onUnauthorized: () => void) {
     },
     [], // 稳定引用，不依赖任何 state
   )
+
+  const costModeMountedRef = useRef(false)
+  useEffect(() => {
+    if (!costModeMountedRef.current) {
+      costModeMountedRef.current = true
+      return
+    }
+    void refreshDashboard({ silent: true })
+  }, [costMode, refreshDashboard])
 
   return {
     loading,

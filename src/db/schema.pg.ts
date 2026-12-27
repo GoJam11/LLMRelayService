@@ -46,6 +46,9 @@ export const consoleRequests = pgTable('console_requests', {
   // usage cost is computed from the price that applied when the request ran, not the
   // current price — later price edits don't rewrite historical cost. Null for legacy rows.
   costPricingJson: text('cost_pricing_json'),
+  // Dual-track pricing snapshot frozen at response time (RequestCostSnapshot JSON):
+  // list_cost (API 正价), actual_cost (渠道实际折扣价), billing_mode, actual_source, etc.
+  costSnapshotJson: text('cost_snapshot_json'),
   failoverFrom: text('failover_from'),
   failoverChainJson: text('failover_chain_json'),
   originalRoutePrefix: text('original_route_prefix'),
@@ -98,6 +101,7 @@ export const consoleProviders = pgTable('console_providers', {
   authHeader: text('auth_header'),
   authValue: text('auth_value'),
   extraFieldsJson: text('extra_fields_json').notNull().default(''),
+  pricingConfigJson: text('pricing_config_json').notNull().default(''),
   routingVisibility: text('routing_visibility').notNull().default('direct'),
   enabled: integer('enabled').notNull().default(1),
   autoSyncModels: integer('auto_sync_models').notNull().default(0),
@@ -141,6 +145,7 @@ export const modelMetadataOverrides = pgTable('model_metadata_overrides', {
   modelId: text('model_id').notNull(),
   contextWindow: integer('context_window'),
   pricingJson: text('pricing_json'),
+  pricingConfigJson: text('pricing_config_json'),
   reasoningJson: text('reasoning_json'),
   createdAt: bigint('created_at', { mode: 'number' }).notNull(),
   updatedAt: bigint('updated_at', { mode: 'number' }).notNull(),

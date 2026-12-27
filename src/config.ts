@@ -10,6 +10,7 @@ import {
   type ProviderChannelKind,
 } from './builtin-providers';
 import { clearProviderQuotaCache } from './provider-quota';
+import type { ProviderPricingConfig } from './pricing';
 
 export type UpstreamType = 'anthropic' | 'openai';
 export type RouteAuthHeader = 'x-api-key' | 'authorization';
@@ -66,6 +67,8 @@ export interface ConfigEntry {
   routingVisibility?: RoutingVisibility;
   responsesMode?: OpenAiResponsesMode;
   extraFields?: Record<string, unknown>;
+  /** 渠道级计费方式配置：API 正价 / 渠道实际折扣价 / 折扣倍率 / 上游实报优先。 */
+  pricingConfig?: ProviderPricingConfig;
   providerUuid?: string;
   /** 内置渠道 ID（例如 vercel、openai、anthropic）；为 null/空时表示自定义渠道。 */
   builtinProvider?: string | null;
@@ -129,6 +132,11 @@ export interface ProviderInfo {
   auth: ProviderAuthInfo | null;
   responsesMode?: OpenAiResponsesMode;
   extraFields: Record<string, unknown> | null;
+  pricingConfig: {
+    billingMode: 'list' | 'actual';
+    discountMultiplier: number;
+    preferUpstreamCost: boolean;
+  };
   providerUuid: string;
   channelKind: ProviderChannelKind;
   builtinProvider: string | null;
@@ -156,6 +164,7 @@ export interface ProviderMutationInput {
   auth?: ProviderMutationAuthInput | null;
   responsesMode?: OpenAiResponsesMode | null;
   extraFields?: Record<string, unknown> | null;
+  pricingConfig?: ProviderPricingConfig | null;
   autoSyncModels?: boolean | null;
   claudeCodeCompat?: boolean | null;
   enabled?: boolean | null;
@@ -678,6 +687,18 @@ function buildProviderInfo(
       ? { responsesMode: getOpenAiResponsesMode(entry, 'openai') }
       : {}),
     extraFields: extraFields ?? null,
+    pricingConfig: {
+      billingMode: entry.pricingConfig?.billingMode === 'actual' ? 'actual' : 'list',
+      discountMultiplier:
+        typeof entry.pricingConfig?.discountMultiplier === 'number' &&
+        Number.isFinite(entry.pricingConfig.discountMultiplier) &&
+        entry.pricingConfig.discountMultiplier >= 0
+          ? entry.pricingConfig.discountMultiplier
+          : 1,
+      preferUpstreamCost:
+        entry.pricingConfig?.preferUpstreamCost ??
+        Boolean(builtin?.capabilities.upstreamCostReporting),
+    },
     providerUuid: entry.providerUuid ?? '',
     channelKind: builtin ? 'builtin' : 'custom',
     builtinProvider: builtin?.id ?? null,
@@ -774,6 +795,43 @@ function normalizeExtraFields(value: unknown): Record<string, unknown> | undefin
     throw new Error('extraFields 必须是 JSON 对象或 null');
   }
   return { ...(value as Record<string, unknown>) };
+}
+
+function normalizeProviderPricingConfig(value: unknown): ProviderPricingConfig | undefined {
+  if (value === null || value === undefined) return undefined;
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error('pricingConfig 必须是对象或 null');
+  }
+  const record = value as Record<string, unknown>;
+  const result: ProviderPricingConfig = {};
+
+  if (record.billingMode !== undefined && record.billingMode !== null && record.billingMode !== '') {
+    if (record.billingMode !== 'list' && record.billingMode !== 'actual') {
+      throw new Error('pricingConfig.billingMode 必须是 list 或 actual');
+    }
+    if (record.billingMode === 'actual') {
+      result.billingMode = 'actual';
+    }
+  }
+
+  if (record.discountMultiplier !== undefined && record.discountMultiplier !== null && record.discountMultiplier !== '') {
+    const numeric = Number(record.discountMultiplier);
+    if (!Number.isFinite(numeric) || numeric < 0 || numeric > 100) {
+      throw new Error('pricingConfig.discountMultiplier 必须是 0 到 100 之间的数字');
+    }
+    if (numeric !== 1) {
+      result.discountMultiplier = numeric;
+    }
+  }
+
+  if (record.preferUpstreamCost !== undefined && record.preferUpstreamCost !== null) {
+    if (typeof record.preferUpstreamCost !== 'boolean') {
+      throw new Error('pricingConfig.preferUpstreamCost 必须是布尔值');
+    }
+    result.preferUpstreamCost = record.preferUpstreamCost;
+  }
+
+  return Object.keys(result).length > 0 ? result : undefined;
 }
 
 function normalizeOpenAiResponsesMode(value: unknown, type: UpstreamType): OpenAiResponsesMode | undefined {
@@ -1067,6 +1125,9 @@ function buildNormalizedEntry(payload: ProviderMutationInput, existingEntry?: Co
   const rawExtraFields = payload.extraFields === undefined
     ? existingEntry?.extraFields
     : normalizeExtraFields(payload.extraFields);
+  const pricingConfig = payload.pricingConfig === undefined
+    ? existingEntry?.pricingConfig
+    : normalizeProviderPricingConfig(payload.pricingConfig);
   const responsesMode = hasOpenAi
     ? normalizeOpenAiResponsesMode(
         payload.responsesMode === undefined
@@ -1108,6 +1169,7 @@ function buildNormalizedEntry(payload: ProviderMutationInput, existingEntry?: Co
   if (auth) normalized.auth = auth;
   if (responsesMode) normalized.responsesMode = responsesMode;
   if (extraFields && Object.keys(extraFields).length > 0) normalized.extraFields = extraFields;
+  if (pricingConfig && Object.keys(pricingConfig).length > 0) normalized.pricingConfig = pricingConfig;
   if (autoSyncModels) normalized.autoSyncModels = true;
   if (claudeCodeCompat) normalized.claudeCodeCompat = true;
   if (!enabled) normalized.enabled = false;

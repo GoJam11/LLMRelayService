@@ -1,4 +1,20 @@
-import { calculateCostWithPricing, ensurePricingLoaded, getModelPricing, type CostBreakdown, type ModelPricing } from './pricing';
+import {
+  buildRequestCostSnapshot,
+  ensurePricingLoaded,
+  evaluateRowCost,
+  getModelPricing,
+  normalizeCostViewMode,
+  resolveEffectivePricingPolicy,
+  type ActualCostSource,
+  type CostBreakdown,
+  type CostViewMode,
+  type EffectivePricingPolicy,
+  type ModelPricing,
+  type PricingBillingMode,
+  type RequestCostSnapshot,
+} from './pricing';
+import { ensureProviderConfigsLoaded, getProviderConfig, getProviderEndpoints } from './config';
+import { resolveBuiltinProviderForConfig } from './builtin-providers';
 import { detectRequestKindForProvider } from './providers';
 import type { DetectedRequestKind } from './providers';
 import { createDbClient } from './db/client';
@@ -57,6 +73,14 @@ export interface ResponseUsageForConsole {
   cost_pricing?: ModelPricing;
   /** 实际用于取价的模型 ID（上游返回的模型名对不上价目表时会回退到请求模型）。 */
   cost_pricing_model?: string;
+  cost_billing_mode?: PricingBillingMode;
+  cost_configured_mode?: PricingBillingMode;
+  cost_actual_source?: ActualCostSource;
+  cost_list?: number;
+  cost_actual?: number;
+  cost_discount_multiplier?: number | null;
+  upstream_cost?: number;
+  upstream_market_cost?: number;
   estimated?: boolean;
 }
 
@@ -158,6 +182,7 @@ interface ConsoleRequestRow {
   ephemeral_1h_input_tokens: number | string;
   token_usage_estimated: number | string;
   cost_pricing_json: string | null;
+  cost_snapshot_json: string | null;
   failover_from: string | null;
   failover_chain_json: string | null;
   original_route_prefix: string | null;
@@ -275,6 +300,7 @@ type ConsoleRequestListRow = Pick<ConsoleRequestRow,
   | 'ephemeral_1h_input_tokens'
   | 'token_usage_estimated'
   | 'cost_pricing_json'
+  | 'cost_snapshot_json'
   | 'failover_from'
   | 'failover_chain_json'
   | 'original_route_prefix'
@@ -299,6 +325,9 @@ export interface ConsoleOverview {
   total_reasoning_output_tokens: number;
   total_tokens: number;
   total_cost: number;
+  total_list_cost?: number;
+  total_actual_cost?: number;
+  cost_mode?: CostViewMode;
   total_cost_savings?: number;
   total_input_cost: number;
   total_output_cost: number;
@@ -328,6 +357,9 @@ export interface ConsoleStatsBucket {
   total_reasoning_output_tokens: number;
   total_tokens: number;
   total_cost: number;
+  total_list_cost?: number;
+  total_actual_cost?: number;
+  cost_mode?: CostViewMode;
   total_cost_savings?: number;
   avg_first_chunk_ms: number | null;
   avg_first_token_ms: number | null;
@@ -403,6 +435,7 @@ interface ConsoleQueryFilters {
   search?: string;
   status?: "success" | "error";
   cache_state?: "hit" | "create" | "miss" | "bypass" | "error";
+  cost_mode?: CostViewMode;
 }
 
 type UsageAccumulator = {
@@ -418,6 +451,8 @@ type UsageAccumulator = {
   total_reasoning_output_tokens: number;
   total_tokens: number;
   total_cost: number;
+  total_list_cost: number;
+  total_actual_cost: number;
   total_cost_savings: number;
   total_input_cost: number;
   total_output_cost: number;
@@ -458,6 +493,7 @@ type ConsoleUsageRow = {
   first_token_at: number | null;
   completed_at: number | null;
   cost_pricing_json: string | null;
+  cost_snapshot_json: string | null;
   failover_from: string | null;
 };
 
@@ -556,6 +592,69 @@ function getClientLabel(kind: string): string {
   return CLIENT_LABELS[kind as DetectedRequestKind] ?? kind;
 }
 
+function resolveChannelPricingPolicy(
+  routePrefix: string,
+  model: string | undefined,
+  overrides?: Map<string, ModelMetadataOverride>,
+): EffectivePricingPolicy {
+  const channel = getProviderConfig(routePrefix);
+  const builtin = channel
+    ? resolveBuiltinProviderForConfig({
+        ...channel,
+        endpoints: getProviderEndpoints(channel),
+      })
+    : null;
+  const override = model ? overrides?.get(getModelOverrideKey(routePrefix, model)) : undefined;
+  return resolveEffectivePricingPolicy(
+    channel?.pricingConfig,
+    override,
+    { preferUpstreamCost: Boolean(builtin?.capabilities.upstreamCostReporting) },
+  );
+}
+
+// Cost is computed from the snapshot frozen when the request ran (cost_snapshot_json).
+// For legacy rows recorded before dual-pricing existed, reconstruct a snapshot from
+// legacy cost_pricing_json (treated as list pricing) or current pricing + channel policy.
+function evaluateStoredRowCost(
+  usage: {
+    input_tokens?: number;
+    output_tokens?: number;
+    cache_read_input_tokens?: number;
+    cache_creation_input_tokens?: number;
+    cached_input_tokens?: number;
+    ephemeral_5m_input_tokens?: number;
+    ephemeral_1h_input_tokens?: number;
+  },
+  upstreamType: UpstreamTypeForConsole,
+  costSnapshotJson: string | null | undefined,
+  costPricingJson: string | null | undefined,
+  routePrefix: string,
+  models: string[],
+  overrides: Map<string, ModelMetadataOverride> | undefined,
+  costMode: CostViewMode,
+): ReturnType<typeof evaluateRowCost> & { model: string } {
+  const resolved = resolveRowPricing(costPricingJson, routePrefix, models, overrides);
+  const snapshot = parseJson<RequestCostSnapshot>(costSnapshotJson ?? null);
+  const validSnapshot =
+    snapshot &&
+    typeof snapshot.list_cost === 'number' &&
+    typeof snapshot.actual_cost === 'number' &&
+    (snapshot.billing_mode === 'list' || snapshot.billing_mode === 'actual')
+      ? snapshot
+      : null;
+  const model = resolved?.model ?? models[0] ?? '';
+  const policy = resolveChannelPricingPolicy(routePrefix, model || undefined, overrides);
+  const evaluated = evaluateRowCost(
+    usage,
+    upstreamType,
+    costMode,
+    validSnapshot,
+    resolved?.pricing ?? null,
+    policy,
+  );
+  return { ...evaluated, model };
+}
+
 function createUsageAccumulator(): UsageAccumulator {
   return {
     requests: 0,
@@ -570,6 +669,8 @@ function createUsageAccumulator(): UsageAccumulator {
     total_reasoning_output_tokens: 0,
     total_tokens: 0,
     total_cost: 0,
+    total_list_cost: 0,
+    total_actual_cost: 0,
     total_cost_savings: 0,
     total_input_cost: 0,
     total_output_cost: 0,
@@ -640,6 +741,7 @@ function updateUsageAccumulator(
   row: ConsoleUsageRow,
   model: string,
   overrides?: Map<string, ModelMetadataOverride>,
+  costMode: CostViewMode = 'configured',
 ) {
   accumulator.requests += 1;
   if (row.response_status != null && row.response_status >= 400) {
@@ -662,33 +764,39 @@ function updateUsageAccumulator(
   accumulator.last_seen_at = Math.max(accumulator.last_seen_at, row.created_at);
 
   if (model) {
-    const pricingInfo = resolveRowPricing(
+    const evaluated = evaluateStoredRowCost(
+      {
+        input_tokens: row.input_tokens,
+        output_tokens: row.output_tokens,
+        cache_creation_input_tokens: row.cache_creation_input_tokens,
+        cache_read_input_tokens: row.cache_read_input_tokens,
+        cached_input_tokens: row.cached_input_tokens,
+        ephemeral_5m_input_tokens: row.ephemeral_5m_input_tokens,
+        ephemeral_1h_input_tokens: row.ephemeral_1h_input_tokens,
+      },
+      row.upstream_type,
+      row.cost_snapshot_json,
       row.cost_pricing_json,
       row.route_prefix,
       getPricingModelCandidates(row.response_model, row.request_model),
       overrides,
+      costMode,
     );
-    const cost = calculateCostWithPricing({
-      input_tokens: row.input_tokens,
-      output_tokens: row.output_tokens,
-      cache_creation_input_tokens: row.cache_creation_input_tokens,
-      cache_read_input_tokens: row.cache_read_input_tokens,
-      cached_input_tokens: row.cached_input_tokens,
-      ephemeral_5m_input_tokens: row.ephemeral_5m_input_tokens,
-      ephemeral_1h_input_tokens: row.ephemeral_1h_input_tokens,
-    }, pricingInfo?.pricing, row.upstream_type);
+    const cost = evaluated.breakdown;
 
-    accumulator.total_cost += cost.total_cost;
+    accumulator.total_cost += evaluated.cost;
+    accumulator.total_list_cost += evaluated.list_cost;
+    accumulator.total_actual_cost += evaluated.actual_cost;
     accumulator.total_input_cost += cost.input_cost;
     accumulator.total_output_cost += cost.output_cost;
     accumulator.total_cache_read_cost += cost.cache_read_cost;
     accumulator.total_cache_write_cost += cost.cache_write_cost;
 
-    if (pricingInfo?.pricing && pricingInfo.pricing.input != null) {
+    if (evaluated.pricing && evaluated.pricing.input != null) {
       const readTokens = (row.cache_read_input_tokens || 0) + (row.cached_input_tokens || 0);
-      const cacheReadRate = pricingInfo.pricing.cache_read ?? 0;
-      if (readTokens > 0 && pricingInfo.pricing.input > cacheReadRate) {
-        const savings = (readTokens / 1_000_000) * (pricingInfo.pricing.input - cacheReadRate);
+      const cacheReadRate = evaluated.pricing.cache_read ?? 0;
+      if (readTokens > 0 && evaluated.pricing.input > cacheReadRate) {
+        const savings = (readTokens / 1_000_000) * (evaluated.pricing.input - cacheReadRate);
         accumulator.total_cost_savings += savings;
       }
     }
@@ -724,6 +832,8 @@ function usageAccumulatorToOverview(accumulator: UsageAccumulator): ConsoleOverv
     total_reasoning_output_tokens: accumulator.total_reasoning_output_tokens,
     total_tokens: accumulator.total_tokens,
     total_cost: accumulator.total_cost,
+    total_list_cost: accumulator.total_list_cost,
+    total_actual_cost: accumulator.total_actual_cost,
     total_cost_savings: accumulator.total_cost_savings,
     estimated_savings: accumulator.total_cost_savings,
     total_input_cost: accumulator.total_input_cost,
@@ -755,6 +865,8 @@ function usageAccumulatorToBucket(key: string, label: string, accumulator: Usage
     total_reasoning_output_tokens: accumulator.total_reasoning_output_tokens,
     total_tokens: accumulator.total_tokens,
     total_cost: accumulator.total_cost,
+    total_list_cost: accumulator.total_list_cost,
+    total_actual_cost: accumulator.total_actual_cost,
     total_cost_savings: accumulator.total_cost_savings,
     avg_first_chunk_ms: roundAverage(accumulator.first_chunk_latency_total, accumulator.first_chunk_latency_count),
     avg_first_token_ms: roundAverage(accumulator.first_token_latency_total, accumulator.first_token_latency_count),
@@ -832,6 +944,7 @@ async function listUsageRows(filters?: ConsoleQueryFilters): Promise<ConsoleUsag
     first_token_at: consoleRequests.firstTokenAt,
     completed_at: consoleRequests.completedAt,
     cost_pricing_json: consoleRequests.costPricingJson,
+    cost_snapshot_json: consoleRequests.costSnapshotJson,
     failover_from: consoleRequests.failoverFrom,
   }).from(consoleRequests)
     .where(buildRequestWhere(filters));
@@ -861,14 +974,17 @@ async function listUsageRows(filters?: ConsoleQueryFilters): Promise<ConsoleUsag
     first_token_at: normalizeNullableNumber(row.first_token_at),
     completed_at: normalizeNullableNumber(row.completed_at),
     cost_pricing_json: row.cost_pricing_json ?? null,
+    cost_snapshot_json: row.cost_snapshot_json ?? null,
     failover_from: row.failover_from ?? null,
   }));
 }
 
 async function buildUsageStats(filters?: ConsoleQueryFilters): Promise<ConsoleUsageStatsPayload> {
+  const costMode = normalizeCostViewMode(filters?.cost_mode);
   const [rows, overrides] = await Promise.all([
     listUsageRows(filters),
     listModelMetadataOverrides(),
+    ensureProviderConfigsLoaded(),
     ensurePricingLoadedSafely({ scope: 'usage_stats' }),
   ]);
 
@@ -915,18 +1031,18 @@ async function buildUsageStats(filters?: ConsoleQueryFilters): Promise<ConsoleUs
       failovers += 1;
     }
 
-    updateUsageAccumulator(overviewAccumulator, row, model, overrides);
+    updateUsageAccumulator(overviewAccumulator, row, model, overrides, costMode);
 
     const routeAccumulator = routeMap.get(row.route_prefix) ?? createUsageAccumulator();
-    updateUsageAccumulator(routeAccumulator, row, model, overrides);
+    updateUsageAccumulator(routeAccumulator, row, model, overrides, costMode);
     routeMap.set(row.route_prefix, routeAccumulator);
 
     const modelAccumulator = modelMap.get(model) ?? createUsageAccumulator();
-    updateUsageAccumulator(modelAccumulator, row, model, overrides);
+    updateUsageAccumulator(modelAccumulator, row, model, overrides, costMode);
     modelMap.set(model, modelAccumulator);
 
     const clientAccumulator = clientMap.get(clientBucketKey) ?? createUsageAccumulator();
-    updateUsageAccumulator(clientAccumulator, row, model, overrides);
+    updateUsageAccumulator(clientAccumulator, row, model, overrides, costMode);
     clientMap.set(clientBucketKey, clientAccumulator);
 
     const bucketStart = floorToUsageBucket(row.created_at, bucketSizeMs);
@@ -940,28 +1056,31 @@ async function buildUsageStats(filters?: ConsoleQueryFilters): Promise<ConsoleUs
       point.cache_hits += 1;
     }
     if (model) {
-      const pricingInfo = resolveRowPricing(
+      const evaluated = evaluateStoredRowCost(
+        {
+          input_tokens: row.input_tokens,
+          output_tokens: row.output_tokens,
+          cache_creation_input_tokens: row.cache_creation_input_tokens,
+          cache_read_input_tokens: row.cache_read_input_tokens,
+          cached_input_tokens: row.cached_input_tokens,
+          ephemeral_5m_input_tokens: row.ephemeral_5m_input_tokens,
+          ephemeral_1h_input_tokens: row.ephemeral_1h_input_tokens,
+        },
+        row.upstream_type,
+        row.cost_snapshot_json,
         row.cost_pricing_json,
         row.route_prefix,
         getPricingModelCandidates(row.response_model, row.request_model),
         overrides,
+        costMode,
       );
-      const cost = calculateCostWithPricing({
-        input_tokens: row.input_tokens,
-        output_tokens: row.output_tokens,
-        cache_creation_input_tokens: row.cache_creation_input_tokens,
-        cache_read_input_tokens: row.cache_read_input_tokens,
-        cached_input_tokens: row.cached_input_tokens,
-        ephemeral_5m_input_tokens: row.ephemeral_5m_input_tokens,
-        ephemeral_1h_input_tokens: row.ephemeral_1h_input_tokens,
-      }, pricingInfo?.pricing, row.upstream_type);
-      point.total_cost += cost.total_cost;
+      point.total_cost += evaluated.cost;
 
-      if (pricingInfo?.pricing && pricingInfo.pricing.input != null) {
+      if (evaluated.pricing && evaluated.pricing.input != null) {
         const readTokens = (row.cache_read_input_tokens || 0) + (row.cached_input_tokens || 0);
-        const cacheReadRate = pricingInfo.pricing.cache_read ?? 0;
-        if (readTokens > 0 && pricingInfo.pricing.input > cacheReadRate) {
-          const savings = (readTokens / 1_000_000) * (pricingInfo.pricing.input - cacheReadRate);
+        const cacheReadRate = evaluated.pricing.cache_read ?? 0;
+        if (readTokens > 0 && evaluated.pricing.input > cacheReadRate) {
+          const savings = (readTokens / 1_000_000) * (evaluated.pricing.input - cacheReadRate);
           point.cost_savings += savings;
         }
       }
@@ -970,6 +1089,7 @@ async function buildUsageStats(filters?: ConsoleQueryFilters): Promise<ConsoleUs
   }
 
   const overview = usageAccumulatorToOverview(overviewAccumulator);
+  overview.cost_mode = costMode;
   overview.failovers = failovers;
 
   return {
@@ -1275,6 +1395,7 @@ function toCamelCaseRow(row: typeof consoleRequests.$inferSelect): ConsoleReques
     ephemeral_1h_input_tokens: row.ephemeral1hInputTokens,
     token_usage_estimated: row.tokenUsageEstimated,
     cost_pricing_json: row.costPricingJson,
+    cost_snapshot_json: row.costSnapshotJson ?? null,
     failover_from: row.failoverFrom,
     failover_chain_json: row.failoverChainJson,
     original_route_prefix: row.originalRoutePrefix,
@@ -1352,22 +1473,33 @@ function withCalculatedUsage(
   routePrefix: string,
   overrides?: Map<string, ModelMetadataOverride>,
   costPricingJson?: string | null,
+  costSnapshotJson?: string | null,
+  costMode: CostViewMode = 'configured',
 ): ResponseUsageForConsole {
-  const resolved = resolveRowPricing(
+  const evaluated = evaluateStoredRowCost(
+    responseUsage,
+    upstreamType,
+    costSnapshotJson,
     costPricingJson,
     routePrefix,
     getPricingModelCandidates(responseUsage.model, requestModel),
     overrides,
+    costMode,
   );
-  const cost = calculateCostWithPricing(responseUsage, resolved?.pricing, upstreamType);
 
   return {
     ...responseUsage,
-    uncached_input_tokens: cost.uncached_input_tokens,
-    cost: cost.total_cost,
-    cost_breakdown: cost,
-    cost_pricing: resolved?.pricing,
-    cost_pricing_model: resolved?.model,
+    uncached_input_tokens: evaluated.breakdown.uncached_input_tokens,
+    cost: evaluated.cost,
+    cost_breakdown: evaluated.breakdown,
+    cost_pricing: evaluated.pricing ?? undefined,
+    cost_pricing_model: evaluated.model,
+    cost_billing_mode: evaluated.billing_mode,
+    cost_configured_mode: evaluated.configured_billing_mode,
+    cost_actual_source: evaluated.actual_source,
+    cost_list: evaluated.list_cost,
+    cost_actual: evaluated.actual_cost,
+    cost_discount_multiplier: evaluated.discount_multiplier,
   };
 }
 
@@ -1412,9 +1544,19 @@ function stripMessageRoles(summary: PayloadSummaryForConsole | null): PayloadSum
 function mapListRow(
   row: ConsoleRequestListRow,
   overrides?: Map<string, ModelMetadataOverride>,
+  costMode: CostViewMode = 'configured',
 ): ConsoleRequestListItem {
   const upstreamType = row.upstream_type === 'openai' ? 'openai' : 'anthropic';
-  const responseUsage = withCalculatedUsage(row.request_model, toUsage(row), upstreamType, row.route_prefix, overrides, row.cost_pricing_json);
+  const responseUsage = withCalculatedUsage(
+    row.request_model,
+    toUsage(row),
+    upstreamType,
+    row.route_prefix,
+    overrides,
+    row.cost_pricing_json,
+    row.cost_snapshot_json,
+    costMode,
+  );
   const sourceRequestType = ((row as any).source_request_type ?? 'unknown') as DetectedRequestKind;
 
   return {
@@ -1449,14 +1591,24 @@ function mapListRow(
   };
 }
 
-async function mapRow(row: ConsoleRequestRow): Promise<StoredConsoleRequest> {
+async function mapRow(row: ConsoleRequestRow, costMode: CostViewMode = 'configured'): Promise<StoredConsoleRequest> {
   const requestId = row.request_id;
   const upstreamType = row.upstream_type === 'openai' ? 'openai' : 'anthropic';
   const [overrides] = await Promise.all([
     listModelMetadataOverrides(),
+    ensureProviderConfigsLoaded(),
     ensurePricingLoadedSafely({ request_id: requestId }),
   ]);
-  const responseUsage = withCalculatedUsage(row.request_model, toUsage(row), upstreamType, row.route_prefix, overrides, row.cost_pricing_json);
+  const responseUsage = withCalculatedUsage(
+    row.request_model,
+    toUsage(row),
+    upstreamType,
+    row.route_prefix,
+    overrides,
+    row.cost_pricing_json,
+    row.cost_snapshot_json,
+    costMode,
+  );
 
   return {
     request_id: requestId,
@@ -1718,13 +1870,18 @@ function normalizeOffset(offset: number): number {
   return Math.max(0, Math.trunc(offset));
 }
 
-// Resolve the pricing that applies to a request at response time. The returned snapshot
-// is both charged to the key quota and persisted on the row (cost_pricing_json) so later
-// price edits never rewrite this request's recorded cost.
+// Resolve the dual-track pricing snapshot effective at response time. Both list and actual
+// costs are frozen in `cost_snapshot_json`, and the API key quota is charged according to the
+// effective billing mode (API 正价 or 渠道实际折扣价).
 async function resolveRequestPricing(
   requestId: string,
   responseUsage: ResponseUsageForConsole,
-): Promise<{ pricing: ModelPricing | null; upstreamType: UpstreamTypeForConsole } | null> {
+): Promise<{
+  pricing: ModelPricing | null;
+  snapshot: RequestCostSnapshot;
+  activeCostUsd: number;
+  upstreamType: UpstreamTypeForConsole;
+} | null> {
   const [request] = await db.select({
     routePrefix: consoleRequests.routePrefix,
     upstreamType: consoleRequests.upstreamType,
@@ -1736,24 +1893,35 @@ async function resolveRequestPricing(
 
   if (!request) return null;
 
-  await ensurePricingLoadedSafely({ request_id: requestId });
+  await Promise.all([
+    ensureProviderConfigsLoaded(),
+    ensurePricingLoadedSafely({ request_id: requestId }),
+  ]);
 
+  const upstreamType: UpstreamTypeForConsole = request.upstreamType === 'openai' ? 'openai' : 'anthropic';
   const models = getPricingModelCandidates(responseUsage.model, request.responseModel, request.requestModel);
   const overrides = await listModelMetadataOverrides();
+  const listResolved = getEffectivePricing(request.routePrefix, models, overrides);
+  const policy = resolveChannelPricingPolicy(request.routePrefix, listResolved?.model ?? models[0], overrides);
+  const snapshot = buildRequestCostSnapshot(responseUsage, listResolved?.pricing ?? null, policy, upstreamType);
+  const activePricing = snapshot.billing_mode === 'actual'
+    ? (snapshot.actual_pricing ?? snapshot.list_pricing ?? null)
+    : (snapshot.list_pricing ?? null);
+  const activeCostUsd = snapshot.billing_mode === 'actual' ? snapshot.actual_cost : snapshot.list_cost;
+
   return {
-    pricing: getEffectivePricing(request.routePrefix, models, overrides)?.pricing ?? null,
-    upstreamType: request.upstreamType === 'openai' ? 'openai' : 'anthropic',
+    pricing: activePricing,
+    snapshot,
+    activeCostUsd,
+    upstreamType,
   };
 }
 
 async function syncApiKeyQuotaCharge(
   requestId: string,
-  responseUsage: ResponseUsageForConsole,
-  pricing: ModelPricing | null,
-  upstreamType: UpstreamTypeForConsole,
+  activeCostUsd: number,
 ): Promise<void> {
-  const cost = calculateCostWithPricing(responseUsage, pricing, upstreamType);
-  const chargedMicrousd = usdCostToChargeMicrousd(cost.total_cost);
+  const chargedMicrousd = usdCostToChargeMicrousd(activeCostUsd);
 
   if (getDbDriver() === 'sqlite') {
     await syncApiKeyQuotaChargeSqlite(requestId, chargedMicrousd);
@@ -1915,6 +2083,7 @@ export async function saveConsoleResponse(record: ConsoleResponseSnapshotInput):
     await db.update(consoleRequests)
       .set({
         costPricingJson: serializeJson(pricingResult?.pricing ?? null),
+        costSnapshotJson: serializeJson(pricingResult?.snapshot ?? null),
         responseStatus: record.response_status,
         responseStatusText: record.response_status_text,
         responseHeadersJson: serializeJson(record.response_headers ?? null),
@@ -1942,9 +2111,7 @@ export async function saveConsoleResponse(record: ConsoleResponseSnapshotInput):
       .where(eq(consoleRequests.requestId, record.request_id));
     await syncApiKeyQuotaCharge(
       record.request_id,
-      record.response_usage,
-      pricingResult?.pricing ?? null,
-      pricingResult?.upstreamType ?? 'anthropic',
+      pricingResult?.activeCostUsd ?? 0,
     );
     await cleanupOldRows();
     const dbTxMs = elapsedPerfMs(txStart);
@@ -2026,6 +2193,7 @@ export async function listConsoleRequests(
     ephemeral_1h_input_tokens: consoleRequests.ephemeral1hInputTokens,
     token_usage_estimated: consoleRequests.tokenUsageEstimated,
     cost_pricing_json: consoleRequests.costPricingJson,
+    cost_snapshot_json: consoleRequests.costSnapshotJson,
     failover_from: consoleRequests.failoverFrom,
     failover_chain_json: consoleRequests.failoverChainJson,
     original_route_prefix: consoleRequests.originalRoutePrefix,
@@ -2047,22 +2215,28 @@ export async function listConsoleRequests(
 
   const total = Number(countResult[0]?.count) || 0;
 
+  const costMode = normalizeCostViewMode(filters?.cost_mode);
   const [overrides] = await Promise.all([
     listModelMetadataOverrides(),
+    ensureProviderConfigsLoaded(),
     ensurePricingLoadedSafely({ scope: 'request_list' }),
   ]);
 
   return {
-    requests: rows.map((row) => mapListRow(row, overrides)),
+    requests: rows.map((row) => mapListRow(row, overrides, costMode)),
     total,
   };
 }
 
-export async function getConsoleRequest(requestId: string): Promise<ConsoleRequestDetailResult | null> {
+export async function getConsoleRequest(
+  requestId: string,
+  options?: { costMode?: CostViewMode },
+): Promise<ConsoleRequestDetailResult | null> {
   const row = await findRequest(requestId);
   if (!row) return null;
 
-  const record = await mapRow(row);
+  const costMode = normalizeCostViewMode(options?.costMode);
+  const record = await mapRow(row, costMode);
   const sourceRequestType = detectClientKindFromRow(row);
 
   return {

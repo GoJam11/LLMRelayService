@@ -5,6 +5,263 @@ export type { ModelPricing } from './catalog-db';
 
 export type PricingUsageUpstreamType = 'anthropic' | 'openai';
 
+/** 渠道/模型配置的计费方式：正价（API 正价）或 实际价（渠道实际折扣/实报）。 */
+export type PricingBillingMode = 'list' | 'actual';
+
+/** 模型级计费方式覆盖，支持 inherit 继承所属渠道默认值。 */
+export type ModelPricingBillingMode = 'inherit' | PricingBillingMode;
+
+/** 看板/API 统计视角：按渠道配置 / 全正价 / 全实际价。 */
+export type CostViewMode = 'configured' | 'list' | 'actual';
+
+/** 渠道实际成本的来源。 */
+export type ActualCostSource = 'upstream' | 'model_actual_override' | 'multiplier' | 'list_fallback';
+
+/** 渠道级计费配置（持久化于 console_providers.pricing_config_json）。 */
+export interface ProviderPricingConfig {
+  billingMode?: PricingBillingMode;
+  discountMultiplier?: number;
+  preferUpstreamCost?: boolean;
+}
+
+/** 渠道/模型级计费覆盖（持久化于 model_metadata_overrides.pricing_config_json）。 */
+export interface ModelPricingOverrideConfig {
+  billingMode?: ModelPricingBillingMode;
+  discountMultiplier?: number;
+  actualPricing?: ModelPricing;
+}
+
+export interface EffectivePricingPolicy {
+  billingMode: PricingBillingMode;
+  discountMultiplier: number;
+  preferUpstreamCost: boolean;
+  actualPricingOverride: ModelPricing | null;
+}
+
+export interface RequestCostSnapshot {
+  billing_mode: PricingBillingMode;
+  list_pricing?: ModelPricing | null;
+  actual_pricing?: ModelPricing | null;
+  discount_multiplier?: number | null;
+  upstream_market_cost?: number | null;
+  upstream_actual_cost?: number | null;
+  list_cost: number;
+  actual_cost: number;
+  actual_source: ActualCostSource;
+}
+
+export interface EvaluatedRowCost {
+  cost: number;
+  list_cost: number;
+  actual_cost: number;
+  billing_mode: PricingBillingMode;
+  configured_billing_mode: PricingBillingMode;
+  actual_source: ActualCostSource;
+  discount_multiplier: number | null;
+  pricing: ModelPricing | null;
+  breakdown: CostBreakdown;
+}
+
+export function normalizeCostViewMode(value: unknown): CostViewMode {
+  if (value === 'list' || value === 'actual' || value === 'configured') {
+    return value;
+  }
+  return 'configured';
+}
+
+export function scaleModelPricing(pricing: ModelPricing, multiplier: number): ModelPricing {
+  const safeMultiplier = Number.isFinite(multiplier) && multiplier >= 0 ? multiplier : 1;
+  return {
+    input: pricing.input * safeMultiplier,
+    output: pricing.output * safeMultiplier,
+    ...(pricing.cache_read != null ? { cache_read: pricing.cache_read * safeMultiplier } : {}),
+    ...(pricing.cache_write != null ? { cache_write: pricing.cache_write * safeMultiplier } : {}),
+  };
+}
+
+export function resolveEffectivePricingPolicy(
+  channelConfig?: ProviderPricingConfig | null,
+  modelOverride?: ModelPricingOverrideConfig | null,
+  defaults?: { preferUpstreamCost?: boolean },
+): EffectivePricingPolicy {
+  const billingMode: PricingBillingMode =
+    modelOverride?.billingMode === 'list' || modelOverride?.billingMode === 'actual'
+      ? modelOverride.billingMode
+      : (channelConfig?.billingMode === 'actual' ? 'actual' : 'list');
+  const rawMultiplier = modelOverride?.discountMultiplier ?? channelConfig?.discountMultiplier ?? 1;
+  const discountMultiplier = Number.isFinite(rawMultiplier) && rawMultiplier >= 0 ? rawMultiplier : 1;
+  const preferUpstreamCost = channelConfig?.preferUpstreamCost ?? defaults?.preferUpstreamCost ?? false;
+  const actualPricingOverride = modelOverride?.actualPricing ?? null;
+
+  return {
+    billingMode,
+    discountMultiplier,
+    preferUpstreamCost,
+    actualPricingOverride,
+  };
+}
+
+export function computeDualPricingForModel(
+  listPricing: ModelPricing | null,
+  policy: EffectivePricingPolicy,
+): {
+  listPricing: ModelPricing | null;
+  actualPricing: ModelPricing | null;
+  effectivePricing: ModelPricing | null;
+  effectiveBillingMode: PricingBillingMode;
+  effectiveDiscountMultiplier: number;
+  actualSource: ActualCostSource;
+} {
+  let actualPricing: ModelPricing | null = listPricing;
+  let actualSource: ActualCostSource = 'list_fallback';
+
+  if (policy.actualPricingOverride) {
+    actualPricing = policy.actualPricingOverride;
+    actualSource = 'model_actual_override';
+  } else if (listPricing && policy.discountMultiplier !== 1) {
+    actualPricing = scaleModelPricing(listPricing, policy.discountMultiplier);
+    actualSource = 'multiplier';
+  } else if (policy.preferUpstreamCost) {
+    actualSource = 'upstream';
+  }
+
+  const effectivePricing = policy.billingMode === 'actual'
+    ? (actualPricing ?? listPricing)
+    : listPricing;
+
+  return {
+    listPricing,
+    actualPricing,
+    effectivePricing,
+    effectiveBillingMode: policy.billingMode,
+    effectiveDiscountMultiplier: policy.discountMultiplier,
+    actualSource,
+  };
+}
+
+export function buildRequestCostSnapshot(
+  usage: PricingUsage,
+  listPricing: ModelPricing | null | undefined,
+  policy: EffectivePricingPolicy,
+  upstreamType: PricingUsageUpstreamType,
+): RequestCostSnapshot {
+  const normalizedListPricing = listPricing ?? null;
+  const listBreakdown = calculateCostWithPricing(usage, normalizedListPricing, upstreamType);
+  const upstreamMarketCost =
+    typeof usage.upstream_market_cost === 'number' && Number.isFinite(usage.upstream_market_cost) && usage.upstream_market_cost >= 0
+      ? usage.upstream_market_cost
+      : null;
+  const upstreamActualCost =
+    typeof usage.upstream_cost === 'number' && Number.isFinite(usage.upstream_cost) && usage.upstream_cost >= 0
+      ? usage.upstream_cost
+      : null;
+
+  const listCost = normalizedListPricing ? listBreakdown.total_cost : (upstreamMarketCost ?? 0);
+
+  let actualPricing: ModelPricing | null = normalizedListPricing;
+  let actualCost = listCost;
+  let actualSource: ActualCostSource = 'list_fallback';
+  let effectiveMultiplier: number | null = policy.discountMultiplier;
+
+  if (policy.preferUpstreamCost && upstreamActualCost != null) {
+    actualCost = upstreamActualCost;
+    actualSource = 'upstream';
+    if (normalizedListPricing && listCost > 0) {
+      const derivedRatio = upstreamActualCost / listCost;
+      actualPricing = scaleModelPricing(normalizedListPricing, derivedRatio);
+      effectiveMultiplier = Number(derivedRatio.toFixed(6));
+    } else if (policy.actualPricingOverride) {
+      actualPricing = policy.actualPricingOverride;
+    } else if (normalizedListPricing) {
+      actualPricing = scaleModelPricing(normalizedListPricing, policy.discountMultiplier);
+    } else {
+      actualPricing = null;
+    }
+  } else if (policy.actualPricingOverride) {
+    actualPricing = policy.actualPricingOverride;
+    actualCost = calculateCostWithPricing(usage, actualPricing, upstreamType).total_cost;
+    actualSource = 'model_actual_override';
+    effectiveMultiplier = listCost > 0 ? Number((actualCost / listCost).toFixed(6)) : null;
+  } else if (normalizedListPricing && policy.discountMultiplier !== 1) {
+    actualPricing = scaleModelPricing(normalizedListPricing, policy.discountMultiplier);
+    actualCost = calculateCostWithPricing(usage, actualPricing, upstreamType).total_cost;
+    actualSource = 'multiplier';
+    effectiveMultiplier = policy.discountMultiplier;
+  } else if (!normalizedListPricing && upstreamActualCost != null) {
+    actualPricing = null;
+    actualCost = upstreamActualCost;
+    actualSource = 'upstream';
+    effectiveMultiplier = upstreamMarketCost && upstreamMarketCost > 0
+      ? Number((upstreamActualCost / upstreamMarketCost).toFixed(6))
+      : null;
+  } else {
+    actualPricing = normalizedListPricing;
+    actualCost = listCost;
+    actualSource = 'list_fallback';
+    effectiveMultiplier = 1;
+  }
+
+  return {
+    billing_mode: policy.billingMode,
+    list_pricing: normalizedListPricing,
+    actual_pricing: actualPricing,
+    discount_multiplier: effectiveMultiplier,
+    upstream_market_cost: upstreamMarketCost,
+    upstream_actual_cost: upstreamActualCost,
+    list_cost: listCost,
+    actual_cost: actualCost,
+    actual_source: actualSource,
+  };
+}
+
+export function evaluateRowCost(
+  usage: PricingUsage,
+  upstreamType: PricingUsageUpstreamType,
+  viewMode: CostViewMode,
+  snapshot: RequestCostSnapshot | null,
+  fallbackListPricing: ModelPricing | null | undefined,
+  fallbackPolicy: EffectivePricingPolicy,
+): EvaluatedRowCost {
+  const snap = snapshot ?? buildRequestCostSnapshot(usage, fallbackListPricing, fallbackPolicy, upstreamType);
+  const effectiveMode: PricingBillingMode = viewMode === 'configured' ? snap.billing_mode : viewMode;
+  const targetCost = effectiveMode === 'actual' ? snap.actual_cost : snap.list_cost;
+  const selectedPricing = effectiveMode === 'actual'
+    ? (snap.actual_pricing ?? snap.list_pricing ?? null)
+    : (snap.list_pricing ?? null);
+
+  let breakdown = calculateCostWithPricing(usage, selectedPricing, upstreamType);
+  if (Math.abs(breakdown.total_cost - targetCost) > 1e-12) {
+    if (breakdown.total_cost > 0 && targetCost >= 0) {
+      const ratio = targetCost / breakdown.total_cost;
+      breakdown = {
+        ...breakdown,
+        input_cost: breakdown.input_cost * ratio,
+        output_cost: breakdown.output_cost * ratio,
+        cache_read_cost: breakdown.cache_read_cost * ratio,
+        cache_write_cost: breakdown.cache_write_cost * ratio,
+        total_cost: targetCost,
+      };
+    } else {
+      breakdown = {
+        ...breakdown,
+        total_cost: targetCost,
+      };
+    }
+  }
+
+  return {
+    cost: targetCost,
+    list_cost: snap.list_cost,
+    actual_cost: snap.actual_cost,
+    billing_mode: effectiveMode,
+    configured_billing_mode: snap.billing_mode,
+    actual_source: snap.actual_source,
+    discount_multiplier: snap.discount_multiplier ?? null,
+    pricing: selectedPricing,
+    breakdown,
+  };
+}
+
 interface PricingUsage {
   input_tokens?: number;
   output_tokens?: number;
@@ -14,6 +271,10 @@ interface PricingUsage {
   /** Anthropic 缓存写入按 TTL 分档计费，上游会在 `cache_creation` 里拆出 5m / 1h。 */
   ephemeral_5m_input_tokens?: number;
   ephemeral_1h_input_tokens?: number;
+  /** 上游响应直接上报的实际计费金额（USD），如 Vercel AI Gateway 的 `gateway_cost` / `cost`。 */
+  upstream_cost?: number;
+  /** 上游响应直接上报的 API 正价参考金额（USD），如 Vercel AI Gateway 的 `market_cost`。 */
+  upstream_market_cost?: number;
 }
 
 /**

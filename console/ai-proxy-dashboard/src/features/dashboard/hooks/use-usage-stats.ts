@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 
 import { fetchUsageStats } from "@/features/dashboard/api"
+import { useCostMode } from "@/lib/cost-mode"
 import type {
   ConsoleStats,
   ConsoleUsageFilters,
@@ -29,6 +30,7 @@ export function useUsageStats(
   const [routeFilter, setRouteFilter] = useState("")
   const [modelFilter, setModelFilter] = useState("")
   const [clientFilter, setClientFilter] = useState(options.initialClientFilter ?? "")
+  const costMode = useCostMode()
   const [dateRange, setDateRange] = useState<DateRangeValue>(
     options.initialDateRange ?? { preset: "24h" },
   )
@@ -45,6 +47,7 @@ export function useUsageStats(
         if (routeFilter) query.set("route", routeFilter)
         if (modelFilter) query.set("model", modelFilter)
         if (clientFilter) query.set("client", clientFilter)
+        query.set("cost_mode", costMode)
 
         if (dateRange.preset === "custom") {
           if (dateRange.from != null) query.set("from", String(dateRange.from))
@@ -74,7 +77,7 @@ export function useUsageStats(
         }
       }
     },
-    [clientFilter, dateRange, modelFilter, onUnauthorized, routeFilter],
+    [clientFilter, costMode, dateRange, modelFilter, onUnauthorized, routeFilter],
   )
 
   useEffect(() => {

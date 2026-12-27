@@ -27,9 +27,23 @@ export type ConsoleModelPricing = {
   cache_write?: number
 }
 
+export type PricingBillingMode = "list" | "actual"
+export type ModelPricingBillingMode = "inherit" | PricingBillingMode
+export type CostViewMode = "configured" | "list" | "actual"
+export type ActualCostSource = "upstream" | "model_actual_override" | "multiplier" | "list_fallback"
+
+export type ProviderPricingConfig = {
+  billingMode?: PricingBillingMode
+  discountMultiplier?: number
+  preferUpstreamCost?: boolean
+}
+
 export type ModelMetadataOverride = {
   context?: number
   pricing?: ConsoleModelPricing
+  billingMode?: ModelPricingBillingMode
+  discountMultiplier?: number
+  actualPricing?: ConsoleModelPricing
   updatedAt: number
 }
 
@@ -38,6 +52,9 @@ export type ParameterMergeMode = "default" | "override"
 export type UpdateModelMetadataPayload = {
   context?: number | null
   pricing?: Partial<ConsoleModelPricing> | null
+  billingMode?: ModelPricingBillingMode | null
+  discountMultiplier?: number | null
+  actualPricing?: Partial<ConsoleModelPricing> | null
   protocols?: Array<"openai" | "anthropic"> | null
   defaultParams?: Record<string, unknown> | null
   paramMode?: ParameterMergeMode | null
@@ -82,6 +99,12 @@ export type ConsoleResponseUsage = {
   cost_pricing?: ConsoleModelPricing
   /** 实际取价用的模型 ID，响应模型没有价格时会回退到请求模型。 */
   cost_pricing_model?: string
+  cost_billing_mode?: PricingBillingMode
+  cost_configured_mode?: PricingBillingMode
+  cost_actual_source?: ActualCostSource
+  cost_list?: number
+  cost_actual?: number
+  cost_discount_multiplier?: number | null
   estimated?: boolean
 }
 
@@ -154,6 +177,8 @@ export type ConsoleStatsBucket = {
   total_reasoning_output_tokens?: number
   total_tokens: number
   total_cost: number
+  total_list_cost?: number
+  total_actual_cost?: number
   total_cost_savings?: number
   avg_first_chunk_ms?: number | null
   avg_first_token_ms: number | null
@@ -194,6 +219,9 @@ export type ConsoleUsageOverview = {
   total_reasoning_output_tokens: number
   total_tokens: number
   total_cost: number
+  total_list_cost?: number
+  total_actual_cost?: number
+  cost_mode?: CostViewMode
   total_cost_savings?: number
   estimated_savings?: number
   total_input_cost: number
@@ -310,6 +338,7 @@ export type BuiltinProviderDefinition = {
   capabilities: {
     quota: boolean
     claudeCodeCompat?: boolean
+    upstreamCostReporting?: boolean
   }
   endpoints: BuiltinProviderEndpoint[]
 }
@@ -365,6 +394,11 @@ export type ProviderInfo = {
   auth: ProviderAuthInfo | null
   responsesMode?: OpenAiResponsesMode
   extraFields: Record<string, unknown> | null
+  pricingConfig?: {
+    billingMode: PricingBillingMode
+    discountMultiplier: number
+    preferUpstreamCost: boolean
+  }
   providerUuid: string
   channelKind?: ProviderChannelKind
   builtinProvider?: string | null
@@ -395,6 +429,7 @@ export type ProviderMutationPayload = {
   } | null
   responsesMode?: OpenAiResponsesMode | null
   extraFields?: Record<string, unknown> | null
+  pricingConfig?: ProviderPricingConfig | null
   autoSyncModels?: boolean
   claudeCodeCompat?: boolean
   enabled?: boolean
@@ -446,6 +481,14 @@ export type GatewayModel = {
   paramMode?: ParameterMergeMode
   context?: number
   pricing?: ConsoleModelPricing
+  listPricing?: ConsoleModelPricing
+  actualPricing?: ConsoleModelPricing
+  effectiveBillingMode?: PricingBillingMode
+  channelBillingMode?: PricingBillingMode
+  effectiveDiscountMultiplier?: number
+  channelDiscountMultiplier?: number
+  preferUpstreamCost?: boolean
+  actualSource?: ActualCostSource
   override?: ModelMetadataOverride
 }
 

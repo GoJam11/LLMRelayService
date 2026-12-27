@@ -11,6 +11,7 @@ import { useUsageStats } from "@/features/dashboard/hooks/use-usage-stats"
 import type { ConsoleStatsBucket } from "@/features/dashboard/types"
 import { formatCost, formatCount, formatPercent } from "@/features/dashboard/utils"
 import { cn } from "@/lib/utils"
+import { useCostMode } from "@/lib/cost-mode"
 import { convertUsdToDisplayAmount, useCurrency } from "@/lib/currency"
 
 type Group = "clients" | "routes" | "models"
@@ -64,6 +65,7 @@ export function UsagePage({
 
   const { t } = useTranslation()
   useCurrency()
+  const costMode = useCostMode()
   const [group, setGroup] = useState<Group>(initialClientFilter ? "clients" : "routes")
   const [sortKey, setSortKey] = useState<SortKey>("cost")
   const [sortDir, setSortDir] = useState<SortDir>("desc")
@@ -88,6 +90,18 @@ export function UsagePage({
   const total = overview?.total ?? 0
   const cacheCost = (overview?.total_cache_read_cost ?? 0) + (overview?.total_cache_write_cost ?? 0)
   const cacheSaved = overview?.total_cost_savings ?? overview?.estimated_savings ?? 0
+  const totalListCost = overview?.total_list_cost
+  const totalActualCost = overview?.total_actual_cost
+  const hasDualCostDiff =
+    totalListCost != null &&
+    totalActualCost != null &&
+    Math.abs(totalListCost - totalActualCost) > 1e-9
+  const costModeBadgeLabel =
+    costMode === "list"
+      ? t("usage.costModeListBadge")
+      : costMode === "actual"
+        ? t("usage.costModeActualBadge")
+        : t("usage.costModeConfiguredBadge")
 
   const rows = useMemo(() => {
     const source: ConsoleStatsBucket[] =
@@ -216,7 +230,12 @@ export function UsagePage({
       {/* Hero：费用合计是主角，其余指标退到右侧 */}
       <div className="grid grid-cols-1 gap-5 rounded-xl border border-border bg-card px-5 py-4 lg:grid-cols-[1.2fr_1fr] lg:items-center">
         <div>
-          <div className="text-xs text-muted-foreground">{t("usage.summaryCost")}</div>
+          <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+            <span>{t("usage.summaryCost")}</span>
+            <Badge variant="outline" className="text-[10.5px] font-normal">
+              {costModeBadgeLabel}
+            </Badge>
+          </div>
           <div className="mt-0.5 font-mono text-[40px] font-semibold leading-tight tracking-[-0.02em] text-foreground">
             {formatCost(overview?.total_cost)}
           </div>
@@ -237,6 +256,14 @@ export function UsagePage({
               {t("usage.cacheSaved")}{" "}
               <b className="font-mono font-semibold text-foreground">{formatCost(cacheSaved)}</b>
             </span>
+            {hasDualCostDiff ? (
+              <span className="text-foreground/80">
+                {t("usage.dualCostCompare", {
+                  list: formatCost(totalListCost),
+                  actual: formatCost(totalActualCost),
+                })}
+              </span>
+            ) : null}
           </div>
         </div>
         <div className="grid grid-cols-3 gap-2 border-t border-border pt-3 lg:border-l lg:border-t-0 lg:pl-5 lg:pt-0">

@@ -24,6 +24,7 @@ import { useDashboardData } from "@/features/dashboard/hooks/use-dashboard-data"
 import { fetchRequestDetail } from "@/features/dashboard/api"
 import type { RequestSortKey, SortDirection } from "@/features/dashboard/api"
 import type { ConsoleRequestDetail } from "@/features/dashboard/types"
+import { useCostMode } from "@/lib/cost-mode"
 
 export type LogsTimeRange = "1h" | "6h" | "24h" | "7d" | "all"
 
@@ -60,6 +61,7 @@ export function LogsPage({
   const [detailLoading, setDetailLoading] = useState(false)
   const [detailLoadingFull, setDetailLoadingFull] = useState(false)
   const detailLoadRef = useRef(0)
+  const costMode = useCostMode()
   const { t } = useTranslation()
 
   useEffect(() => {
@@ -77,7 +79,7 @@ export function LogsPage({
     setDetailLoadingFull(false)
     void (async () => {
       try {
-        const data = await fetchRequestDetail(selectedId, { signal: controller.signal })
+        const data = await fetchRequestDetail(selectedId, { costMode, signal: controller.signal })
         if (loadId !== detailLoadRef.current) return
         setDetail(data)
       } catch (err) {
@@ -98,7 +100,7 @@ export function LogsPage({
     return () => {
       controller.abort()
     }
-  }, [selectedId, onUnauthorized])
+  }, [selectedId, costMode, onUnauthorized])
 
   const handleLoadFullDetail = () => {
     if (!selectedId) return
@@ -107,7 +109,7 @@ export function LogsPage({
     setDetailError("")
     void (async () => {
       try {
-        const data = await fetchRequestDetail(selectedId, { full: true })
+        const data = await fetchRequestDetail(selectedId, { full: true, costMode })
         if (loadId !== detailLoadRef.current) return
         setDetail(data)
       } catch (err) {

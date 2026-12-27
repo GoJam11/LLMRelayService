@@ -106,6 +106,13 @@
       "when": 1798381362177,
       "tag": "0014_provider_multi_protocol_endpoints",
       "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1798384473930,
+      "tag": "0015_dual_pricing_billing_modes",
+      "breakpoints": true
     }
   ]
 }

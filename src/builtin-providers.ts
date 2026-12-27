@@ -14,6 +14,8 @@ export interface BuiltinProviderCapabilities {
   quota: boolean;
   /** Adapter supports moving Anthropic system prompts into the first user turn (e.g. CLIProxyAPI / CPA). */
   claudeCodeCompat?: boolean;
+  /** Upstream response reports actual/discounted billing cost (e.g. Vercel AI Gateway `usage.gateway_cost` / `usage.cost`). */
+  upstreamCostReporting?: boolean;
 }
 
 export interface BuiltinProviderEndpoint {
@@ -53,7 +55,7 @@ export const BUILTIN_PROVIDERS: readonly BuiltinProviderDefinition[] = [
     iconText: '▲',
     iconBg: '#f1f5f9',
     iconFg: '#0f172a',
-    capabilities: { quota: true },
+    capabilities: { quota: true, upstreamCostReporting: true },
     endpoints: [
       {
         type: 'openai',

@@ -18,6 +18,7 @@ import {
   type UpstreamModelsPreviewInput,
 } from './provider-admin';
 import { listBuiltinProviders } from './builtin-providers';
+import { normalizeCostViewMode, type CostViewMode } from './pricing';
 import { prepareRequestDetailPreview } from './request-detail-preview';
 import { getGatewayTimeoutSettings, updateGatewayTimeoutSettings } from './gateway-timeouts';
 import { getGatewayFailoverPolicy, updateGatewayFailoverPolicy } from './gateway-failover';
@@ -314,6 +315,7 @@ type ParsedFilters = {
   cache_state?: "hit" | "create" | "miss" | "bypass" | "error";
   sort_by?: RequestSortKey;
   sort_order?: SortDirection;
+  cost_mode?: CostViewMode;
 };
 
 function parseTimestamp(val: string | undefined): number | undefined {
@@ -344,6 +346,7 @@ function parseConsoleFilters(c: Context): ParsedFilters {
   const rawCache = c.req.query('cache') || undefined;
   const rawSortBy = c.req.query('sort_by') || undefined;
   const rawSortOrder = c.req.query('sort_order') || undefined;
+  const rawCostMode = c.req.query('cost_mode') || undefined;
 
   let created_after = parseTimestamp(rawFrom);
   let created_before = parseTimestamp(rawTo);
@@ -404,7 +407,9 @@ function parseConsoleFilters(c: Context): ParsedFilters {
     }
   }
 
-  return { route, model, client, api_key_name: apiKeyName, created_after, created_before, search, status, cache_state, sort_by, sort_order };
+  const cost_mode = rawCostMode ? normalizeCostViewMode(rawCostMode) : undefined;
+
+  return { route, model, client, api_key_name: apiKeyName, created_after, created_before, search, status, cache_state, sort_by, sort_order, cost_mode };
 }
 
 export function registerConsoleRoutes(app: Hono<any>): void {
@@ -642,7 +647,8 @@ export function registerConsoleRoutes(app: Hono<any>): void {
     }
 
     const requestId = c.req.param('requestId');
-    const detail = await getConsoleRequest(requestId);
+    const costMode = normalizeCostViewMode(c.req.query('cost_mode'));
+    const detail = await getConsoleRequest(requestId, { costMode });
     if (!detail) {
       return c.json({ error: '未找到请求记录' }, 404);
     }

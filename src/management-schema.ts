@@ -247,6 +247,7 @@ export const MANAGEMENT_COMPONENT_SCHEMAS: Record<string, JsonSchema> = {
         properties: {
           quota: { type: 'boolean' },
           claudeCodeCompat: { type: 'boolean' },
+          upstreamCostReporting: { type: 'boolean' },
         },
         required: ['quota'],
       },
@@ -315,6 +316,29 @@ export const MANAGEMENT_COMPONENT_SCHEMAS: Record<string, JsonSchema> = {
     },
     required: ['channelName', 'builtinProvider', 'builtinProviderLabel', 'currency', 'windows', 'fetchedAt', 'cached'],
   },
+  ProviderPricingConfig: {
+    type: 'object',
+    description: 'Channel-level billing policy: API list price vs actual/discounted cost.',
+    properties: {
+      billingMode: {
+        type: 'string',
+        enum: ['list', 'actual'],
+        default: 'list',
+        description: 'list = API list price; actual = channel actual/discounted cost.',
+      },
+      discountMultiplier: {
+        type: 'number',
+        minimum: 0,
+        maximum: 100,
+        default: 1,
+        description: 'Multiplier applied to list price when computing actual cost (e.g. 0.1 = 10%, 0 = subscription/free).',
+      },
+      preferUpstreamCost: {
+        type: 'boolean',
+        description: 'When billingMode is actual, prefer upstream-reported cost (e.g. Vercel gateway_cost/cost) before falling back to multiplier/override.',
+      },
+    },
+  },
   Provider: {
     type: 'object',
     properties: {
@@ -357,6 +381,7 @@ export const MANAGEMENT_COMPONENT_SCHEMAS: Record<string, JsonSchema> = {
         description: 'OpenAI only. chat_compat translates /v1/responses <-> /v1/chat/completions automatically.',
       },
       extraFields: { type: ['object', 'null'], additionalProperties: true },
+      pricingConfig: ref('ProviderPricingConfig'),
       autoSyncModels: { type: 'boolean', description: 'When true, sync upstream /models on save and every 24h.' },
       claudeCodeCompat: { type: 'boolean', description: 'Anthropic only on adapters declaring capabilities.claudeCodeCompat (e.g. cliproxyapi). Move system prompt into the first user turn to bypass proxy cloaking.' },
       healthStatus: {
@@ -399,6 +424,7 @@ export const MANAGEMENT_COMPONENT_SCHEMAS: Record<string, JsonSchema> = {
       },
       responsesMode: { type: ['string', 'null'], enum: ['native', 'chat_compat', 'disabled', null] },
       extraFields: { type: ['object', 'null'], additionalProperties: true },
+      pricingConfig: { anyOf: [ref('ProviderPricingConfig'), { type: 'null' }] },
       autoSyncModels: { type: ['boolean', 'null'] },
       claudeCodeCompat: { type: ['boolean', 'null'] },
       enabled: { type: ['boolean', 'null'], default: true },
@@ -436,6 +462,7 @@ export const MANAGEMENT_COMPONENT_SCHEMAS: Record<string, JsonSchema> = {
       },
       responsesMode: { type: ['string', 'null'], enum: ['native', 'chat_compat', 'disabled', null] },
       extraFields: { type: ['object', 'null'], additionalProperties: true },
+      pricingConfig: { anyOf: [ref('ProviderPricingConfig'), { type: 'null' }] },
       autoSyncModels: { type: ['boolean', 'null'] },
       claudeCodeCompat: { type: ['boolean', 'null'] },
       enabled: { type: ['boolean', 'null'] },
@@ -516,6 +543,14 @@ export const MANAGEMENT_COMPONENT_SCHEMAS: Record<string, JsonSchema> = {
       defaultParams: { type: 'object', additionalProperties: true },
       paramMode: { type: 'string', enum: ['default', 'override'] },
       pricing: ref('ModelPricing'),
+      listPricing: ref('ModelPricing'),
+      actualPricing: ref('ModelPricing'),
+      effectiveBillingMode: { type: 'string', enum: ['list', 'actual'] },
+      channelBillingMode: { type: 'string', enum: ['list', 'actual'] },
+      effectiveDiscountMultiplier: { type: 'number' },
+      channelDiscountMultiplier: { type: 'number' },
+      preferUpstreamCost: { type: 'boolean' },
+      actualSource: { type: 'string', enum: ['upstream', 'model_actual_override', 'multiplier', 'list_fallback'] },
       override: { type: 'object', additionalProperties: true },
     },
     required: ['id', 'channelName', 'type'],
@@ -535,6 +570,9 @@ export const MANAGEMENT_COMPONENT_SCHEMAS: Record<string, JsonSchema> = {
     properties: {
       context: { type: ['integer', 'null'], minimum: 1, description: 'Context window override in tokens.' },
       pricing: { anyOf: [ref('ModelPricing'), { type: 'null' }] },
+      billingMode: { type: ['string', 'null'], enum: ['inherit', 'list', 'actual', null] },
+      discountMultiplier: { type: ['number', 'null'], minimum: 0, maximum: 100 },
+      actualPricing: { anyOf: [ref('ModelPricing'), { type: 'null' }] },
       protocols: {
         type: ['array', 'null'],
         items: { type: 'string', enum: ['openai', 'anthropic'] },
@@ -913,6 +951,11 @@ const REQUEST_FILTER_QUERY_PARAMS: readonly OperationParamDef[] = [
   },
   { name: 'from', description: 'Start timestamp (ms/s epoch or ISO-8601).', schema: { type: 'string' } },
   { name: 'to', description: 'End timestamp (ms/s epoch or ISO-8601).', schema: { type: 'string' } },
+  {
+    name: 'cost_mode',
+    description: 'Cost calculation perspective: configured (follow channel/model setting), list (API list price), or actual (channel actual/discounted cost).',
+    schema: { type: 'string', enum: ['configured', 'list', 'actual'] },
+  },
 ];
 
 export const MANAGEMENT_OPERATIONS = [
@@ -1580,6 +1623,11 @@ export const MANAGEMENT_OPERATIONS = [
         name: 'maxPayloadChars',
         description: 'Optional positive integer to truncate large original/forwarded/response payloads cleanly.',
         schema: { type: 'integer', minimum: 1 },
+      },
+      {
+        name: 'cost_mode',
+        description: 'Cost calculation perspective: configured, list, or actual.',
+        schema: { type: 'string', enum: ['configured', 'list', 'actual'] },
       },
     ],
     responseSchema: dataEnvelope(ref('RequestDetail')),

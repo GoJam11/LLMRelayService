@@ -13,6 +13,7 @@ import {
 import { fetchRequestDetail } from "@/features/dashboard/api"
 import { DetailView } from "@/features/dashboard/components/detail-view"
 import type { ConsoleRequestDetail } from "@/features/dashboard/types"
+import { useCostMode } from "@/lib/cost-mode"
 
 export function DetailPage({
   requestId,
@@ -28,6 +29,7 @@ export function DetailPage({
   const [loading, setLoading] = useState(true)
   const [loadingFull, setLoadingFull] = useState(false)
   const loadIdRef = useRef(0)
+  const costMode = useCostMode()
   const { t } = useTranslation()
 
   const loadDetail = useCallback(async (options?: { full?: boolean }) => {
@@ -39,7 +41,7 @@ export function DetailPage({
     }
 
     try {
-      const data = await fetchRequestDetail(requestId, options)
+      const data = await fetchRequestDetail(requestId, { ...options, costMode })
       if (loadId !== loadIdRef.current) return
       setDetail(data)
       setError("")
@@ -57,7 +59,7 @@ export function DetailPage({
         setLoadingFull(false)
       }
     }
-  }, [requestId, onUnauthorized])
+  }, [requestId, costMode, onUnauthorized])
 
   useEffect(() => {
     void loadDetail()

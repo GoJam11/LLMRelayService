@@ -229,10 +229,38 @@ export function getCostMetricRows(
   const cacheWrite1hTokens = breakdown?.cache_write_1h_tokens ?? 0
   const cacheWrite5mTokens = breakdown?.cache_write_5m_tokens ?? cacheWriteTokens - cacheWrite1hTokens
   const pricingModel = usageLike?.cost_pricing_model
+  const billingMode = usageLike?.cost_billing_mode
+  const actualSource = usageLike?.cost_actual_source
+  const costList = usageLike?.cost_list
+  const costActual = usageLike?.cost_actual
+  const sourceLabels: Record<string, string> = {
+    upstream: "上游实报",
+    model_actual_override: "模型实价覆盖",
+    multiplier: "折扣倍率",
+    list_fallback: "等同正价",
+  }
   const rows = [
     { label: "总成本", value: formatCostDetailed(usageLike?.cost) },
     { label: "模型", value: model },
   ]
+
+  if (billingMode === "actual" || billingMode === "list") {
+    const modeLabel = billingMode === "actual"
+      ? `渠道实际折扣价（${sourceLabels[actualSource] ?? "实际"}）`
+      : "模型 API 正价"
+    rows.push({ label: "计费方式", value: modeLabel })
+  }
+
+  if (
+    typeof costList === "number" &&
+    typeof costActual === "number" &&
+    Math.abs(costList - costActual) > 1e-12
+  ) {
+    rows.push({
+      label: "正价 / 实际对比",
+      value: `正价 ${formatCostDetailed(costList)} · 实际 ${formatCostDetailed(costActual)}`,
+    })
+  }
 
   // 中转上游有时把响应模型写成自己的代号（openclaw / code 之类），这时价格是按请求模型取的，
   // 把实际计价的模型 ID 标出来，否则「模型」一行和单价对不上。

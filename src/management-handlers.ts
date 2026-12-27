@@ -60,6 +60,7 @@ import {
   type UpstreamModelsPreviewInput,
 } from './provider-admin';
 import { listBuiltinProviders } from './builtin-providers';
+import { normalizeCostViewMode } from './pricing';
 import { getGatewayTimeoutSettings, updateGatewayTimeoutSettings } from './gateway-timeouts';
 import { getGatewayFailoverPolicy, updateGatewayFailoverPolicy } from './gateway-failover';
 import {
@@ -146,6 +147,7 @@ function parseFilters(query: Record<string, string | undefined>) {
     | undefined;
   const sortBy = query.sort_by as RequestSortKey | undefined;
   const sortOrder = query.sort_order as SortDirection | undefined;
+  const costMode = query.cost_mode ? normalizeCostViewMode(query.cost_mode) : undefined;
 
   const range = query.range || undefined;
   const rawFrom = query.from || query.start_time || undefined;
@@ -204,6 +206,7 @@ function parseFilters(query: Record<string, string | undefined>) {
     cache_state: cacheState,
     sort_by: sortBy,
     sort_order: sortOrder,
+    cost_mode: costMode,
   };
 }
 
@@ -665,7 +668,8 @@ export const MANAGEMENT_HANDLERS: Record<ManagementOperationId, ManagementHandle
   },
 
   get_request: async ({ params, query }) => {
-    const detail = await getConsoleRequest(params?.requestId ?? '');
+    const costMode = query?.cost_mode ? normalizeCostViewMode(query.cost_mode) : undefined;
+    const detail = await getConsoleRequest(params?.requestId ?? '', { costMode });
     if (!detail) {
       return { status: 404, body: { error: 'Request not found' } };
     }
