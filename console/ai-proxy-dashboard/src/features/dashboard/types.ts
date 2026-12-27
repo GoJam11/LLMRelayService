@@ -113,6 +113,16 @@ export type ConsoleRequestListItem = {
   retry_attempt: number
 }
 
+export type RequestDetailPreviewMeta = {
+  is_preview: boolean
+  omitted_base64_count: number
+  omitted_base64_bytes: number
+  original_payload_bytes: number
+  forwarded_payload_bytes: number
+  response_payload_bytes: number
+  any_payload_omitted: boolean
+}
+
 export type ConsoleRequestDetail = {
   record: any
   previous: any
@@ -121,6 +131,7 @@ export type ConsoleRequestDetail = {
   client_label?: string
   api_key_id?: string | null
   api_key_name?: string | null
+  preview_meta?: RequestDetailPreviewMeta
 }
 
 export type ConsoleStatsBucket = {

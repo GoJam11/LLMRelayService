@@ -105,8 +105,13 @@ export function fetchUsageStats(query?: URLSearchParams): Promise<ConsoleUsageSt
 
 export function fetchRequestDetail(
   requestId: string,
+  options?: { full?: boolean; signal?: AbortSignal },
 ): Promise<ConsoleRequestDetail> {
-  return requestJson(`/__console/api/requests/${encodeURIComponent(requestId)}`)
+  const qs = options?.full ? "?full=true" : ""
+  return requestJson(
+    `/__console/api/requests/${encodeURIComponent(requestId)}${qs}`,
+    options?.signal ? { signal: options.signal } : undefined,
+  )
 }
 
 export async function login(password: string): Promise<void> {

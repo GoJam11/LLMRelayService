@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -31,7 +31,12 @@ export function PayloadPanel({
   const { t } = useTranslation()
   const payloadText = getPayloadText(payload)
   const payloadBytes = getPayloadBytes(payload)
-  const [viewMode, setViewMode] = useState<"json" | "raw">("json")
+  const isVeryLarge = payloadText.length > 100_000
+  const [viewMode, setViewMode] = useState<"json" | "raw">(() => (isVeryLarge ? "raw" : "json"))
+
+  useEffect(() => {
+    setViewMode(payloadText.length > 100_000 ? "raw" : "json")
+  }, [payloadText.length, payload])
 
   let parsedJson: unknown = null
   let isValidJson = false
@@ -85,7 +90,7 @@ export function PayloadPanel({
         {payloadText ? (
           viewMode === "json" && isValidJson ? (
             <div className="min-h-[24rem] w-full overflow-auto rounded-md border bg-background p-4">
-              <JsonViewer data={parsedJson} defaultExpanded />
+              <JsonViewer data={parsedJson} defaultExpanded={payloadText.length < 24_000} />
             </div>
           ) : (
             <Textarea

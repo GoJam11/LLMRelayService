@@ -1,6 +1,7 @@
 import { useTranslation } from "react-i18next"
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
+import { Button } from "@/components/ui/button"
 import {
   Card,
   CardContent,
@@ -15,6 +16,7 @@ import {
   EmptyTitle,
 } from "@/components/ui/empty"
 import { ScrollArea } from "@/components/ui/scroll-area"
+import { Skeleton } from "@/components/ui/skeleton"
 import {
   Tabs,
   TabsContent,
@@ -28,6 +30,7 @@ import { PayloadPanel } from "@/features/dashboard/components/payload-panel"
 import type { ConsoleRequestDetail } from "@/features/dashboard/types"
 import {
   extractReadableSseText,
+  formatBytes,
   formatCount,
   formatDuration,
   formatTime,
@@ -109,17 +112,53 @@ function ReadonlyTextCard({
 export function DetailView({
   detail,
   error,
+  loading = false,
+  loadingFull = false,
+  selectedId = null,
+  onLoadFull,
 }: {
   detail: ConsoleRequestDetail | null
   error: string
+  loading?: boolean
+  loadingFull?: boolean
+  selectedId?: string | null
+  onLoadFull?: () => void
 }) {
   const { t } = useTranslation()
   useCurrency()
 
+  // Loading state when switching rows or opening a record for the first time
+  if (loading && (!detail || (selectedId && detail.record?.request_id !== selectedId))) {
+    return (
+      <div className="flex h-full flex-col bg-card">
+        <div className="shrink-0 border-b border-border px-6 py-4">
+          <div className="flex items-center gap-3">
+            <Skeleton className="h-6 w-12" />
+            <Skeleton className="h-5 w-48" />
+            {selectedId ? (
+              <span className="ml-auto font-mono text-[11px] text-muted-foreground/70">
+                {shortText(selectedId, 24)}
+              </span>
+            ) : null}
+          </div>
+          <div className="mt-4 grid grid-cols-4 gap-2">
+            {Array.from({ length: 8 }).map((_, idx) => (
+              <Skeleton key={idx} className="h-12 w-full" />
+            ))}
+          </div>
+        </div>
+        <div className="flex-1 space-y-3 p-4">
+          <Skeleton className="h-8 w-64" />
+          <Skeleton className="h-64 w-full" />
+        </div>
+      </div>
+    )
+  }
+
   // Empty state
   if (!detail) {
     return (
-      <div className="flex h-full flex-col">
+      <div className="flex h-full flex-col bg-card">
         <div className="flex flex-1 items-center justify-center p-8">
           <Empty className="border-0">
             <EmptyHeader>
@@ -157,8 +196,13 @@ export function DetailView({
     : Number(usage.cache_creation_input_tokens ?? usage.total_cache_creation_tokens ?? 0)
   const costRows = getCostMetricRows(usage, record.request_model, record.upstream_type)
 
+  const previewMeta = detail.preview_meta
+  const totalOriginalBytes = previewMeta
+    ? previewMeta.original_payload_bytes + previewMeta.forwarded_payload_bytes + previewMeta.response_payload_bytes
+    : 0
+
   return (
-    <div className="flex h-full flex-col bg-[#fdffff]">
+    <div className="flex h-full flex-col bg-card">
       {/* Top: status + model + channel + request_id */}
       <div className="shrink-0 border-b border-border px-6 py-4">
         <div className="flex items-center gap-3">
@@ -181,6 +225,22 @@ export function DetailView({
             <AlertTitle>{t("detail.refreshFailed")}</AlertTitle>
             <AlertDescription>{error}</AlertDescription>
           </Alert>
+        ) : null}
+        {previewMeta?.any_payload_omitted ? (
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+            <span>{t("detail.previewNotice", { size: formatBytes(totalOriginalBytes) })}</span>
+            {onLoadFull ? (
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                disabled={loadingFull}
+                onClick={onLoadFull}
+              >
+                {loadingFull ? t("detail.loadingFullPayload") : t("detail.loadFullPayload")}
+              </Button>
+            ) : null}
+          </div>
         ) : null}
 
         {/* 4×2 metric grid — 首包/首Token/总耗时/生成 + 输入/输出/cache_read/cache_creation */}

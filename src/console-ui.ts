@@ -18,6 +18,7 @@ import {
   type UpstreamModelsPreviewInput,
 } from './provider-admin';
 import { listBuiltinProviders } from './builtin-providers';
+import { prepareRequestDetailPreview } from './request-detail-preview';
 import { getGatewayTimeoutSettings, updateGatewayTimeoutSettings } from './gateway-timeouts';
 import { getGatewayFailoverPolicy, updateGatewayFailoverPolicy } from './gateway-failover';
 import { getRequestDetailStorageSettings, updateRequestDetailStorageSettings } from './gateway-request-detail-storage';
@@ -646,7 +647,13 @@ export function registerConsoleRoutes(app: Hono<any>): void {
       return c.json({ error: '未找到请求记录' }, 404);
     }
 
-    return c.json(detail);
+    const fullParam = c.req.query('full');
+    const full = fullParam === 'true' || fullParam === '1';
+    const rawMaxChars = c.req.query('maxPayloadChars');
+    const parsedMaxChars = rawMaxChars ? Number.parseInt(rawMaxChars, 10) : NaN;
+    const maxPayloadChars = Number.isFinite(parsedMaxChars) && parsedMaxChars > 0 ? parsedMaxChars : undefined;
+
+    return c.json(prepareRequestDetailPreview(detail, { full, maxPayloadChars }));
   });
 
   app.get('/__console/api/builtin-providers', async (c) => {

@@ -26,15 +26,20 @@ export function DetailPage({
   const [detail, setDetail] = useState<ConsoleRequestDetail | null>(null)
   const [error, setError] = useState("")
   const [loading, setLoading] = useState(true)
+  const [loadingFull, setLoadingFull] = useState(false)
   const loadIdRef = useRef(0)
   const { t } = useTranslation()
 
-  const loadDetail = useCallback(async () => {
+  const loadDetail = useCallback(async (options?: { full?: boolean }) => {
     const loadId = ++loadIdRef.current
-    setLoading(true)
+    if (options?.full) {
+      setLoadingFull(true)
+    } else {
+      setLoading(true)
+    }
 
     try {
-      const data = await fetchRequestDetail(requestId)
+      const data = await fetchRequestDetail(requestId, options)
       if (loadId !== loadIdRef.current) return
       setDetail(data)
       setError("")
@@ -49,6 +54,7 @@ export function DetailPage({
     } finally {
       if (loadId === loadIdRef.current) {
         setLoading(false)
+        setLoadingFull(false)
       }
     }
   }, [requestId, onUnauthorized])
@@ -90,7 +96,14 @@ export function DetailPage({
           </CardContent>
         </Card>
       ) : (
-        <DetailView detail={detail} error={error} />
+        <DetailView
+          detail={detail}
+          error={error}
+          loading={loading}
+          loadingFull={loadingFull}
+          selectedId={requestId}
+          onLoadFull={() => void loadDetail({ full: true })}
+        />
       )}
     </div>
   )

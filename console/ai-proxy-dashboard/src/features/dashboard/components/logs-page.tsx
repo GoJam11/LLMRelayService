@@ -57,6 +57,8 @@ export function LogsPage({
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [detail, setDetail] = useState<ConsoleRequestDetail | null>(null)
   const [detailError, setDetailError] = useState("")
+  const [detailLoading, setDetailLoading] = useState(false)
+  const [detailLoadingFull, setDetailLoadingFull] = useState(false)
   const detailLoadRef = useRef(0)
   const { t } = useTranslation()
 
@@ -64,13 +66,48 @@ export function LogsPage({
     if (!selectedId) {
       setDetail(null)
       setDetailError("")
+      setDetailLoading(false)
+      setDetailLoadingFull(false)
       return
     }
+    const controller = new AbortController()
     const loadId = ++detailLoadRef.current
+    setDetailError("")
+    setDetailLoading(true)
+    setDetailLoadingFull(false)
+    void (async () => {
+      try {
+        const data = await fetchRequestDetail(selectedId, { signal: controller.signal })
+        if (loadId !== detailLoadRef.current) return
+        setDetail(data)
+      } catch (err) {
+        if (controller.signal.aborted || (err instanceof Error && err.name === "AbortError")) return
+        if (loadId !== detailLoadRef.current) return
+        const message = err instanceof Error ? err.message : String(err)
+        if (message === "unauthorized") {
+          onUnauthorized()
+          return
+        }
+        setDetailError(message)
+      } finally {
+        if (loadId === detailLoadRef.current) {
+          setDetailLoading(false)
+        }
+      }
+    })()
+    return () => {
+      controller.abort()
+    }
+  }, [selectedId, onUnauthorized])
+
+  const handleLoadFullDetail = () => {
+    if (!selectedId) return
+    const loadId = ++detailLoadRef.current
+    setDetailLoadingFull(true)
     setDetailError("")
     void (async () => {
       try {
-        const data = await fetchRequestDetail(selectedId)
+        const data = await fetchRequestDetail(selectedId, { full: true })
         if (loadId !== detailLoadRef.current) return
         setDetail(data)
       } catch (err) {
@@ -81,9 +118,13 @@ export function LogsPage({
           return
         }
         setDetailError(message)
+      } finally {
+        if (loadId === detailLoadRef.current) {
+          setDetailLoadingFull(false)
+        }
       }
     })()
-  }, [selectedId, onUnauthorized])
+  }
 
   // 防抖搜索 300ms
   useEffect(() => {
@@ -315,7 +356,14 @@ export function LogsPage({
 
         {/* Right: detail view */}
         <div className="flex h-full min-h-0 flex-col overflow-hidden">
-          <DetailView detail={detail} error={detailError} />
+          <DetailView
+            detail={detail}
+            error={detailError}
+            loading={detailLoading}
+            loadingFull={detailLoadingFull}
+            selectedId={selectedId}
+            onLoadFull={handleLoadFullDetail}
+          />
         </div>
       </div>
     </div>
