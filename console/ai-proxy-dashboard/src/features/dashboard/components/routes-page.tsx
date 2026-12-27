@@ -73,7 +73,13 @@ import {
   updateGatewayFailoverPolicy,
   updateModelAlias,
 } from "@/features/dashboard/api"
-import type { GatewayFailoverPolicyPayload, ModelAlias, ModelFallbackMode, ProviderInfo } from "@/features/dashboard/types"
+import type {
+  GatewayFailoverPolicyPayload,
+  ModelAlias,
+  ModelFallbackMode,
+  ParameterMergeMode,
+  ProviderInfo,
+} from "@/features/dashboard/types"
 import type { TestProviderResult } from "@/features/dashboard/api"
 import type { RouteTab } from "@/features/dashboard/hooks/use-hash-route"
 
@@ -89,13 +95,22 @@ type RouteTargetDraft = {
   id: string
   provider: string
   model: string
+  paramsJson: string
+  paramMode: ParameterMergeMode
 }
 
-function createTargetDraft(provider = "", model = ""): RouteTargetDraft {
+function createTargetDraft(
+  provider = "",
+  model = "",
+  params?: Record<string, unknown>,
+  paramMode?: ParameterMergeMode,
+): RouteTargetDraft {
   return {
     id: typeof crypto !== "undefined" && typeof crypto.randomUUID === "function" ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`,
     provider,
     model,
+    paramsJson: params && Object.keys(params).length > 0 ? JSON.stringify(params) : "",
+    paramMode: paramMode ?? "default",
   }
 }
 
@@ -453,43 +468,67 @@ function AliasForm({
             const availableModels = selectedProvider?.models ?? []
 
             return (
-              <div key={target.id} className="grid gap-2 border border-border/70 p-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">
-                <Select value={target.provider} onValueChange={(value) => updateTarget(target.id, { provider: value, model: "" })}>
-                  <SelectTrigger>
-                    <SelectValue placeholder={t("routes.selectProvider")} />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectGroup>
-                      {providers.map((p) => (
-                        <SelectItem key={p.providerUuid || p.channelName} value={p.providerUuid || p.channelName}>
-                          <span className="flex items-center gap-2">
-                            {p.channelName}
-                            <Badge variant={p.routingVisibility === "explicit_only" ? "outline" : "secondary"} className="text-xs">
-                              {p.routingVisibility === "explicit_only" ? t("routes.providerExplicitOnly") : t("routes.providerDirect")}
-                            </Badge>
-                            {!p.enabled && <Badge variant="secondary" className="text-xs">{t("common.disabled")}</Badge>}
-                          </span>
-                        </SelectItem>
-                      ))}
-                    </SelectGroup>
-                  </SelectContent>
-                </Select>
-                <Select value={target.model} onValueChange={(value) => updateTarget(target.id, { model: value })} disabled={!target.provider || availableModels.length === 0}>
-                  <SelectTrigger>
-                    <SelectValue placeholder={!target.provider ? t("routes.selectFirstProvider") : availableModels.length === 0 ? t("routes.noProviderModels") : t("routes.selectTargetModel")} />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectGroup>
-                      {availableModels.map((m) => (
-                        <SelectItem key={m.model} value={m.model}>{m.model}</SelectItem>
-                      ))}
-                    </SelectGroup>
-                  </SelectContent>
-                </Select>
-                <Button type="button" variant="ghost" size="xs" className="justify-self-end text-destructive hover:text-destructive" onClick={() => removeTarget(target.id)} disabled={targets.length <= 1}>
-                  <X data-icon="inline-start" />
-                  {index === 0 ? t("routes.routeTargetPrimary") : t("common.delete")}
-                </Button>
+              <div key={target.id} className="flex flex-col gap-2 border border-border/70 p-3">
+                <div className="grid gap-2 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">
+                  <Select value={target.provider} onValueChange={(value) => updateTarget(target.id, { provider: value, model: "" })}>
+                    <SelectTrigger>
+                      <SelectValue placeholder={t("routes.selectProvider")} />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectGroup>
+                        {providers.map((p) => (
+                          <SelectItem key={p.providerUuid || p.channelName} value={p.providerUuid || p.channelName}>
+                            <span className="flex items-center gap-2">
+                              {p.channelName}
+                              <Badge variant={p.routingVisibility === "explicit_only" ? "outline" : "secondary"} className="text-xs">
+                                {p.routingVisibility === "explicit_only" ? t("routes.providerExplicitOnly") : t("routes.providerDirect")}
+                              </Badge>
+                              {!p.enabled && <Badge variant="secondary" className="text-xs">{t("common.disabled")}</Badge>}
+                            </span>
+                          </SelectItem>
+                        ))}
+                      </SelectGroup>
+                    </SelectContent>
+                  </Select>
+                  <Select value={target.model} onValueChange={(value) => updateTarget(target.id, { model: value })} disabled={!target.provider || availableModels.length === 0}>
+                    <SelectTrigger>
+                      <SelectValue placeholder={!target.provider ? t("routes.selectFirstProvider") : availableModels.length === 0 ? t("routes.noProviderModels") : t("routes.selectTargetModel")} />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectGroup>
+                        {availableModels.map((m) => (
+                          <SelectItem key={m.model} value={m.model}>{m.model}</SelectItem>
+                        ))}
+                      </SelectGroup>
+                    </SelectContent>
+                  </Select>
+                  <Button type="button" variant="ghost" size="xs" className="justify-self-end text-destructive hover:text-destructive" onClick={() => removeTarget(target.id)} disabled={targets.length <= 1}>
+                    <X data-icon="inline-start" />
+                    {index === 0 ? t("routes.routeTargetPrimary") : t("common.delete")}
+                  </Button>
+                </div>
+                <div className="grid gap-2 md:grid-cols-[minmax(0,1fr)_160px]">
+                  <Input
+                    className="h-8 font-mono text-xs"
+                    placeholder={t("routes.targetParamsLabel")}
+                    value={target.paramsJson}
+                    onChange={(e) => updateTarget(target.id, { paramsJson: e.target.value })}
+                  />
+                  <Select
+                    value={target.paramMode}
+                    onValueChange={(value) => updateTarget(target.id, { paramMode: value as ParameterMergeMode })}
+                  >
+                    <SelectTrigger className="h-8 text-xs">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectGroup>
+                        <SelectItem value="default">{t("models.paramModeShortDefault")}</SelectItem>
+                        <SelectItem value="override">{t("models.paramModeShortOverride")}</SelectItem>
+                      </SelectGroup>
+                    </SelectContent>
+                  </Select>
+                </div>
               </div>
             )
           })}
@@ -976,15 +1015,52 @@ export function RoutesPage({
   const openEdit = (alias: ModelAlias) => {
     setEditTarget(alias)
     setCreatingAlias(false)
+    const rawTargets = alias.targets?.length ? alias.targets : [{ provider: alias.provider, model: alias.model }]
     setDraft({
       alias: alias.alias,
-      targets: (alias.targets?.length ? alias.targets : [{ provider: alias.provider, model: alias.model }]).map((target) => createTargetDraft(target.provider, target.model)),
+      targets: rawTargets.map((target) =>
+        createTargetDraft(target.provider, target.model, target.params, target.paramMode),
+      ),
       description: alias.description ?? "",
       visible: alias.visible,
       returnRealModel: alias.returnRealModel === true,
     })
     setSubmitError("")
     setDialogOpen(false)
+  }
+
+  const convertAutoRouteToCustom = (entry: RouteMapEntry) => {
+    const existingAlias = aliases?.find((a) => a.alias === entry.requestModel)
+    if (existingAlias) {
+      openEdit(existingAlias)
+      onTabChange?.("aliases")
+      return
+    }
+    const candidates = [
+      ...entry.primaryRoutes,
+      ...entry.fallbackRoutes.filter((r) => r.source === "model"),
+    ]
+    const seen = new Set<string>()
+    const nextTargets: RouteTargetDraft[] = []
+    for (const r of candidates) {
+      const providerObj = providers.find((p) => p.channelName === r.provider)
+      const ref = providerObj ? getProviderRef(providerObj) : r.provider
+      const key = `${ref}:${r.model}`
+      if (seen.has(key)) continue
+      seen.add(key)
+      nextTargets.push(createTargetDraft(ref, r.model))
+    }
+    setEditTarget(null)
+    setCreatingAlias(true)
+    setDraft({
+      alias: entry.requestModel,
+      targets: nextTargets.length > 0 ? nextTargets : [createTargetDraft()],
+      description: "",
+      visible: true,
+      returnRealModel: false,
+    })
+    setSubmitError("")
+    onTabChange?.("aliases")
   }
 
   const closeAliasPane = () => {
@@ -994,9 +1070,43 @@ export function RoutesPage({
   }
 
   const handleSubmit = async () => {
+    let normalizedTargets: Array<{
+      provider: string
+      model: string
+      params?: Record<string, unknown>
+      paramMode?: ParameterMergeMode
+    }>
+    try {
+      normalizedTargets = draft.targets.map((target, index) => {
+        const rawJson = target.paramsJson.trim()
+        let params: Record<string, unknown> | undefined
+        if (rawJson) {
+          let parsed: unknown
+          try {
+            parsed = JSON.parse(rawJson)
+          } catch {
+            throw new Error(`Target #${index + 1} params must be a valid JSON object`)
+          }
+          if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+            throw new Error(`Target #${index + 1} params must be a JSON object`)
+          }
+          if (Object.keys(parsed as Record<string, unknown>).length > 0) {
+            params = parsed as Record<string, unknown>
+          }
+        }
+        return {
+          provider: target.provider.trim(),
+          model: target.model.trim(),
+          ...(params ? { params, paramMode: target.paramMode } : {}),
+        }
+      })
+    } catch (err) {
+      setSubmitError(err instanceof Error ? err.message : String(err))
+      return
+    }
     const trimmed = {
       alias: draft.alias.trim(),
-      targets: draft.targets.map((target) => ({ provider: target.provider.trim(), model: target.model.trim() })),
+      targets: normalizedTargets,
       description: draft.description.trim() || null,
       visible: draft.visible,
       returnRealModel: draft.returnRealModel,
@@ -1401,37 +1511,67 @@ export function RoutesPage({
                   <TableHead className="min-w-72 border-b border-border py-2 text-[10.5px] font-semibold uppercase tracking-wide text-muted-foreground">
                     {t("routes.routeMapCoveredRoutes")}
                   </TableHead>
+                  <TableHead className="w-28 border-b border-border py-2 text-right text-[10.5px] font-semibold uppercase tracking-wide text-muted-foreground">
+                    {t("routes.routeMapActions")}
+                  </TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {routeMapEntries.map((entry) => (
-                  <TableRow key={`${entry.requestType}:${entry.requestModel}`} className="hover:bg-accent/30">
-                    <TableCell className="align-top">
-                      <div className="font-mono text-xs font-medium">{entry.requestModel}</div>
-                      <div className="mt-2 flex flex-wrap gap-1">
-                        <span className="rounded-md bg-accent px-2 py-0.5 text-[10.5px] font-semibold text-accent-foreground">
-                          {entry.requestType}
-                        </span>
-                        <span className="rounded-md bg-muted px-2 py-0.5 text-[10.5px] font-semibold text-muted-foreground">
-                          {entry.kind === "alias_override"
-                            ? t("routes.routeMapAliasOverride")
-                            : entry.kind === "alias"
-                              ? t("routes.routeMapAlias")
-                              : t("routes.routeMapModel")}
-                        </span>
-                      </div>
-                    </TableCell>
-                    <TableCell className="align-top">
-                      <RouteMapRouteList routes={entry.primaryRoutes} emptyLabel={t("routes.routeMapNoRoute")} />
-                    </TableCell>
-                    <TableCell className="align-top">
-                      <RouteMapRouteList routes={entry.fallbackRoutes} emptyLabel={t("routes.routeMapNoFallback")} />
-                    </TableCell>
-                    <TableCell className="align-top">
-                      <RouteMapRouteList routes={entry.hiddenRoutes} emptyLabel={t("routes.routeMapNoCoveredRoute")} />
-                    </TableCell>
-                  </TableRow>
-                ))}
+                {routeMapEntries.map((entry) => {
+                  const matchedAlias = aliases?.find((a) => a.alias === entry.requestModel)
+                  return (
+                    <TableRow key={`${entry.requestType}:${entry.requestModel}`} className="hover:bg-accent/30">
+                      <TableCell className="align-top">
+                        <div className="font-mono text-xs font-medium">{entry.requestModel}</div>
+                        <div className="mt-2 flex flex-wrap gap-1">
+                          <span className="rounded-md bg-accent px-2 py-0.5 text-[10.5px] font-semibold text-accent-foreground">
+                            {entry.requestType}
+                          </span>
+                          <span className="rounded-md bg-muted px-2 py-0.5 text-[10.5px] font-semibold text-muted-foreground">
+                            {entry.kind === "alias_override"
+                              ? t("routes.routeMapKindOverride")
+                              : entry.kind === "alias"
+                                ? t("routes.routeMapKindCustom")
+                                : t("routes.routeMapKindAuto")}
+                          </span>
+                        </div>
+                      </TableCell>
+                      <TableCell className="align-top">
+                        <RouteMapRouteList routes={entry.primaryRoutes} emptyLabel={t("routes.routeMapNoRoute")} />
+                      </TableCell>
+                      <TableCell className="align-top">
+                        <RouteMapRouteList routes={entry.fallbackRoutes} emptyLabel={t("routes.routeMapNoFallback")} />
+                      </TableCell>
+                      <TableCell className="align-top">
+                        <RouteMapRouteList routes={entry.hiddenRoutes} emptyLabel={t("routes.routeMapNoCoveredRoute")} />
+                      </TableCell>
+                      <TableCell className="align-top text-right">
+                        {entry.kind === "model" ? (
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="outline"
+                            onClick={() => convertAutoRouteToCustom(entry)}
+                          >
+                            {t("routes.convertToCustom")}
+                          </Button>
+                        ) : matchedAlias ? (
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="ghost"
+                            onClick={() => {
+                              openEdit(matchedAlias)
+                              onTabChange?.("aliases")
+                            }}
+                          >
+                            {t("routes.editRoute")}
+                          </Button>
+                        ) : null}
+                      </TableCell>
+                    </TableRow>
+                  )
+                })}
               </TableBody>
             </Table>
           )}
@@ -1474,6 +1614,11 @@ export function RoutesPage({
                       const fallbacks = targets.slice(1)
                       const testResult = testResults.get(alias.id)
                       const okTest = testResult && testResult !== "loading" ? testResult : null
+                      const hasTargetParams = alias.targets?.some(
+                        (tgt) => tgt.params && Object.keys(tgt.params).length > 0,
+                      )
+                      const resolveProviderName = (ref: string) =>
+                        providers.find((p) => p.providerUuid === ref || p.channelName === ref)?.channelName ?? ref
                       return (
                         <button
                           type="button"
@@ -1491,6 +1636,11 @@ export function RoutesPage({
                             <span className="rounded-md bg-accent px-2 py-0.5 text-[10.5px] font-semibold text-accent-foreground">
                               alias
                             </span>
+                            {hasTargetParams ? (
+                              <span className="rounded-md border border-primary/30 bg-accent px-1.5 py-0.5 text-[10px] font-semibold text-accent-foreground">
+                                {t("routes.hasParamsBadge")}
+                              </span>
+                            ) : null}
                             {alias.returnRealModel ? (
                               <span className="rounded-md bg-muted px-2 py-0.5 text-[10.5px] font-semibold text-muted-foreground">
                                 {t("routes.returnRealModelBadge")}
@@ -1507,8 +1657,8 @@ export function RoutesPage({
                           {primary ? (
                             <div className="mt-2 font-mono text-[11.5px] text-muted-foreground">
                               <ArrowRight className="mr-1 inline h-3 w-3 align-[-2px]" />
-                              {primary.provider}
-                              <span className="text-muted-foreground/60"> : </span>
+                              {resolveProviderName(primary.provider)}
+                              <span className="text-muted-foreground/60"> / </span>
                               {primary.model}
                             </div>
                           ) : null}
@@ -1517,7 +1667,7 @@ export function RoutesPage({
                               <>
                                 <span>{t("routes.aliasSummaryFallback")} </span>
                                 <span className="font-mono text-foreground/80">
-                                  {fallbacks.map((f) => `${f.provider}:${f.model}`).join(" → ")}
+                                  {fallbacks.map((f) => `${resolveProviderName(f.provider)}/${f.model}`).join(" → ")}
                                 </span>
                               </>
                             ) : (

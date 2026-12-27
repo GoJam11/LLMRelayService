@@ -213,6 +213,16 @@ export const MANAGEMENT_COMPONENT_SCHEMAS: Record<string, JsonSchema> = {
         items: { type: 'string', enum: ['openai', 'anthropic'] },
         description: 'Optional protocol restriction for this model; omit to expose on all enabled channel endpoints.',
       },
+      defaultParams: {
+        type: 'object',
+        additionalProperties: true,
+        description: 'Optional default request parameters applied when routing to this channel/model.',
+      },
+      paramMode: {
+        type: 'string',
+        enum: ['default', 'override'],
+        description: 'default fills missing client params; override forces model params over client params.',
+      },
     },
     required: ['model'],
     additionalProperties: true,
@@ -498,7 +508,12 @@ export const MANAGEMENT_COMPONENT_SCHEMAS: Record<string, JsonSchema> = {
       id: { type: 'string' },
       channelName: { type: 'string' },
       type: { type: 'string', enum: ['openai', 'anthropic'] },
+      protocols: { type: 'array', items: { type: 'string', enum: ['openai', 'anthropic'] } },
+      channelProtocols: { type: 'array', items: { type: 'string', enum: ['openai', 'anthropic'] } },
+      explicitProtocols: { type: 'array', items: { type: 'string', enum: ['openai', 'anthropic'] } },
       context: { type: 'integer' },
+      defaultParams: { type: 'object', additionalProperties: true },
+      paramMode: { type: 'string', enum: ['default', 'override'] },
       pricing: ref('ModelPricing'),
       override: { type: 'object', additionalProperties: true },
     },
@@ -508,6 +523,7 @@ export const MANAGEMENT_COMPONENT_SCHEMAS: Record<string, JsonSchema> = {
   ChannelModelsResponse: {
     type: 'object',
     properties: {
+      items: { type: 'array', items: ref('ChannelModel'), description: 'Unified deduplicated channel/model entities.' },
       openai: { type: 'array', items: ref('ChannelModel') },
       anthropic: { type: 'array', items: ref('ChannelModel') },
     },
@@ -518,6 +534,20 @@ export const MANAGEMENT_COMPONENT_SCHEMAS: Record<string, JsonSchema> = {
     properties: {
       context: { type: ['integer', 'null'], minimum: 1, description: 'Context window override in tokens.' },
       pricing: { anyOf: [ref('ModelPricing'), { type: 'null' }] },
+      protocols: {
+        type: ['array', 'null'],
+        items: { type: 'string', enum: ['openai', 'anthropic'] },
+        description: 'Optional protocol restriction for this channel/model.',
+      },
+      defaultParams: {
+        type: ['object', 'null'],
+        additionalProperties: true,
+        description: 'Optional model-level default request parameters.',
+      },
+      paramMode: {
+        type: ['string', 'null'],
+        enum: ['default', 'override', null],
+      },
     },
   },
   ModelAliasTarget: {
@@ -525,6 +555,8 @@ export const MANAGEMENT_COMPONENT_SCHEMAS: Record<string, JsonSchema> = {
     properties: {
       provider: { type: 'string', description: 'Target channelName.' },
       model: { type: 'string', description: 'Upstream model ID on that channel.' },
+      params: { type: 'object', additionalProperties: true, description: 'Optional route-target parameter overrides.' },
+      paramMode: { type: 'string', enum: ['default', 'override'] },
     },
     required: ['provider', 'model'],
   },

@@ -19,6 +19,8 @@ export interface ModelAliasEntry {
 export interface ModelAliasTarget {
   provider: string;
   model: string;
+  params?: Record<string, unknown>;
+  paramMode?: 'default' | 'override';
 }
 
 export interface ModelAliasMutationInput {
@@ -44,7 +46,34 @@ function normalizeTarget(target: unknown, index: number): ModelAliasTarget {
   const model = typeof record.model === 'string' ? record.model.trim() : '';
   if (!provider) throw new Error(`targets[${index}].provider 不能为空`);
   if (!model) throw new Error(`targets[${index}].model 不能为空`);
-  return { provider, model };
+
+  let params: Record<string, unknown> | undefined;
+  if (record.params !== undefined && record.params !== null) {
+    if (typeof record.params !== 'object' || Array.isArray(record.params)) {
+      throw new Error(`targets[${index}].params 必须是 JSON 对象`);
+    }
+    const copy = { ...(record.params as Record<string, unknown>) };
+    if (Object.keys(copy).length > 0) {
+      params = copy;
+    }
+  }
+
+  let paramMode: 'default' | 'override' | undefined;
+  if (record.paramMode !== undefined && record.paramMode !== null && record.paramMode !== '') {
+    if (record.paramMode !== 'default' && record.paramMode !== 'override') {
+      throw new Error(`targets[${index}].paramMode 必须是 default 或 override`);
+    }
+    if (params || record.paramMode === 'override') {
+      paramMode = record.paramMode;
+    }
+  }
+
+  return {
+    provider,
+    model,
+    ...(params ? { params } : {}),
+    ...(paramMode ? { paramMode } : {}),
+  };
 }
 
 function normalizeTargets(value: unknown, fallback: ModelAliasTarget[]): ModelAliasTarget[] {

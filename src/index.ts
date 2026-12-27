@@ -12,6 +12,7 @@ import { registerConsoleRoutes } from './console-ui';
 import { registerOpenApiRoutes } from './openapi-routes';
 import { registerMcpRoutes } from './mcp-routes';
 import { buildForwardHeadersForProvider, prepareRequestForProvider, type UpstreamType, type UsageData, parseUsageForProvider, summarizePayloadForProvider, detectRequestKindForProvider } from './providers';
+import { applyRouteParameterLayers } from './request-params';
 import { finalizeProxyResponse } from './response-observer';
 import { authenticateManagedApiKey, type AuthenticatedApiKeyInfo } from './api-keys';
 import { isModelAllowed } from './api-key-model-filter';
@@ -723,6 +724,18 @@ async function handleProxyRequest(c: any): Promise<Response> {
             body = JSON.stringify(parsed);
             requestModel = route.resolvedModel;
           } catch {}
+        }
+        if (
+          typeof body === 'string' &&
+          (route.extraFields || route.modelParams || route.targetParams)
+        ) {
+          body = applyRouteParameterLayers(body, {
+            channelParams: route.extraFields,
+            modelParams: route.modelParams,
+            modelParamMode: route.modelParamMode,
+            targetParams: route.targetParams,
+            targetParamMode: route.targetParamMode,
+          });
         }
       } else if (originalSummaryForLog?.model) {
         requestModel = originalSummaryForLog.model;

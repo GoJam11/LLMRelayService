@@ -1,10 +1,11 @@
-import { useEffect, useState } from "react"
-import { BookOpen, RefreshCw, Terminal, Wifi } from "lucide-react"
+import { useEffect, useMemo, useState } from "react"
+import { BookOpen, RefreshCw, Search, Terminal, Wifi } from "lucide-react"
 import { useTranslation } from "react-i18next"
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { Checkbox } from "@/components/ui/checkbox"
 import { PageHeader } from "@/components/ui/page-header"
 import { TableRowActions } from "@/components/patterns"
 import {
@@ -29,10 +30,18 @@ import {
   EmptyHeader,
   EmptyTitle,
 } from "@/components/ui/empty"
-import { Field, FieldContent, FieldGroup, FieldLabel } from "@/components/ui/field"
+import { Field, FieldContent, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { JsonViewer } from "@/components/ui/json-viewer"
 import { ScrollArea } from "@/components/ui/scroll-area"
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
 import { Skeleton } from "@/components/ui/skeleton"
 import {
   Table,
@@ -42,8 +51,14 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table"
+import { Textarea } from "@/components/ui/textarea"
 import { fetchModels, testProvider, updateModelMetadata } from "@/features/dashboard/api"
-import type { ConsoleModelPricing, GatewayModel, TestProviderResult } from "@/features/dashboard/types"
+import type {
+  ConsoleModelPricing,
+  GatewayModel,
+  ParameterMergeMode,
+  TestProviderResult,
+} from "@/features/dashboard/types"
 import {
   convertDisplayAmountToUsd,
   convertUsdToDisplayAmount,
@@ -59,12 +74,34 @@ function formatContext(context?: number) {
 
 function formatPrice(price?: number) {
   if (price === undefined || price === null) return "--"
-  // models.dev stores prices in USD per million tokens; convert to the display currency.
-  // 缓存读单价常见 0.03 ~ 0.3，固定两位小数会被抹成 $0.03/$0.00，这里对小于 1 的价格保留更多有效位。
   const amount = convertUsdToDisplayAmount(price)
   const symbol = getCurrencySymbol()
   if (amount > 0 && amount < 1) return `${symbol}${Number(amount.toFixed(4))}`
   return `${symbol}${amount.toFixed(2)}`
+}
+
+function getModelProtocols(model: GatewayModel): Array<"openai" | "anthropic"> {
+  if (model.protocols && model.protocols.length > 0) return model.protocols
+  return [model.type]
+}
+
+function dedupeFallbackModels(openai: GatewayModel[], anthropic: GatewayModel[]): GatewayModel[] {
+  const map = new Map<string, GatewayModel>()
+  for (const m of [...openai, ...anthropic]) {
+    const key = `${m.channelName}\u0000${m.id}`
+    const existing = map.get(key)
+    if (!existing) {
+      map.set(key, { ...m, protocols: [m.type], channelProtocols: [m.type] })
+    } else {
+      const protos = existing.protocols ?? [existing.type]
+      if (!protos.includes(m.type)) {
+        protos.push(m.type)
+      }
+      existing.protocols = protos
+      existing.channelProtocols = [...protos]
+    }
+  }
+  return Array.from(map.values())
 }
 
 function ModelTable({
@@ -94,48 +131,91 @@ function ModelTable({
     <Table>
       <TableHeader>
         <TableRow>
-          <TableHead>{t("models.modelId")}</TableHead>
+          <TableHead>{t("models.unifiedTitle")}</TableHead>
+          <TableHead>{t("models.protocolsCol")}</TableHead>
+          <TableHead>{t("models.paramsCol")}</TableHead>
           <TableHead>{t("models.contextLength")}</TableHead>
           <TableHead>{t("models.inputPrice")}</TableHead>
           <TableHead>{t("models.outputPrice")}</TableHead>
           <TableHead>{t("models.cacheReadPrice")}</TableHead>
           <TableHead>{t("models.cacheWritePrice")}</TableHead>
-          <TableHead>{t("models.channel")}</TableHead>
           <TableHead />
         </TableRow>
       </TableHeader>
       <TableBody>
-        {models.map((model) => (
-          <TableRow key={`${model.channelName}:${model.id}`}>
-            <TableCell className="font-mono text-xs">{model.id}</TableCell>
-            <TableCell className="text-muted-foreground">
-              <span>{formatContext(model.context)}</span>
-              {model.override?.context != null && <Badge variant="secondary" className="ml-2 text-xs">{t("models.manualBadge")}</Badge>}
-            </TableCell>
-            <TableCell className="text-muted-foreground tabular-nums">
-              <span>{formatPrice(model.pricing?.input)}</span>
-              {model.override?.pricing && <Badge variant="secondary" className="ml-2 text-xs">{t("models.manualBadge")}</Badge>}
-            </TableCell>
-            <TableCell className="text-muted-foreground tabular-nums">{formatPrice(model.pricing?.output)}</TableCell>
-            <TableCell className="text-muted-foreground tabular-nums">{formatPrice(model.pricing?.cache_read)}</TableCell>
-            <TableCell className="text-muted-foreground tabular-nums">{formatPrice(model.pricing?.cache_write)}</TableCell>
-            <TableCell>
-              <Badge variant="outline" className="font-normal">
-                {model.channelName}
-              </Badge>
-            </TableCell>
-            <TableCell className="text-right">
-              <TableRowActions>
-                <TableRowActions.Action
-                  icon={<Wifi data-icon="inline-start" />}
-                  label={t("common.test")}
-                  onClick={() => onTest(model)}
-                />
-                <TableRowActions.Edit onClick={() => onEdit(model)} />
-              </TableRowActions>
-            </TableCell>
-          </TableRow>
-        ))}
+        {models.map((model) => {
+          const protocols = getModelProtocols(model)
+          const paramCount = model.defaultParams ? Object.keys(model.defaultParams).length : 0
+          return (
+            <TableRow key={`${model.channelName}:${model.id}`}>
+              <TableCell>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge variant="outline" className="font-normal">
+                    {model.channelName}
+                  </Badge>
+                  <span className="text-muted-foreground">/</span>
+                  <span className="font-mono text-xs text-foreground">{model.id}</span>
+                </div>
+              </TableCell>
+              <TableCell>
+                <div className="flex flex-wrap gap-1">
+                  {protocols.map((proto) => (
+                    <span
+                      key={proto}
+                      className="bg-accent px-1.5 py-0.5 text-[10.5px] font-semibold text-accent-foreground"
+                    >
+                      {proto === "anthropic" ? "Anthropic" : "OpenAI"}
+                    </span>
+                  ))}
+                </div>
+              </TableCell>
+              <TableCell>
+                {paramCount > 0 ? (
+                  <Badge
+                    variant={model.paramMode === "override" ? "default" : "secondary"}
+                    className="font-mono text-[10.5px]"
+                  >
+                    {model.paramMode === "override"
+                      ? t("models.paramModeShortOverride")
+                      : t("models.paramModeShortDefault")}{" "}
+                    ({paramCount})
+                  </Badge>
+                ) : (
+                  <span className="text-xs text-muted-foreground">--</span>
+                )}
+              </TableCell>
+              <TableCell className="text-muted-foreground">
+                <span>{formatContext(model.context)}</span>
+                {model.override?.context != null && (
+                  <Badge variant="secondary" className="ml-2 text-xs">
+                    {t("models.manualBadge")}
+                  </Badge>
+                )}
+              </TableCell>
+              <TableCell className="text-muted-foreground tabular-nums">
+                <span>{formatPrice(model.pricing?.input)}</span>
+                {model.override?.pricing && (
+                  <Badge variant="secondary" className="ml-2 text-xs">
+                    {t("models.manualBadge")}
+                  </Badge>
+                )}
+              </TableCell>
+              <TableCell className="text-muted-foreground tabular-nums">{formatPrice(model.pricing?.output)}</TableCell>
+              <TableCell className="text-muted-foreground tabular-nums">{formatPrice(model.pricing?.cache_read)}</TableCell>
+              <TableCell className="text-muted-foreground tabular-nums">{formatPrice(model.pricing?.cache_write)}</TableCell>
+              <TableCell className="text-right">
+                <TableRowActions>
+                  <TableRowActions.Action
+                    icon={<Wifi data-icon="inline-start" />}
+                    label={t("common.test")}
+                    onClick={() => onTest(model)}
+                  />
+                  <TableRowActions.Edit onClick={() => onEdit(model)} />
+                </TableRowActions>
+              </TableCell>
+            </TableRow>
+          )
+        })}
       </TableBody>
     </Table>
   )
@@ -147,11 +227,15 @@ type ModelMetadataDraft = {
   output: string
   cacheRead: string
   cacheWrite: string
+  protocols: Array<"openai" | "anthropic">
+  defaultParamsJson: string
+  paramMode: ParameterMergeMode
 }
 
 type ParsedModelMetadataDraft = {
   context: number | null
   pricing: Partial<ConsoleModelPricing> | null
+  defaultParams: Record<string, unknown> | null
 }
 
 function numberToDraft(value: number | undefined): string {
@@ -165,12 +249,19 @@ function priceToDraft(value: number | undefined): string {
 
 function createMetadataDraft(model: GatewayModel): ModelMetadataDraft {
   const pricing = model.override?.pricing ?? model.pricing
+  const protocols = getModelProtocols(model)
   return {
     context: numberToDraft(model.override?.context ?? model.context),
     input: priceToDraft(pricing?.input),
     output: priceToDraft(pricing?.output),
     cacheRead: priceToDraft(pricing?.cache_read),
     cacheWrite: priceToDraft(pricing?.cache_write),
+    protocols: [...protocols],
+    defaultParamsJson:
+      model.defaultParams && Object.keys(model.defaultParams).length > 0
+        ? JSON.stringify(model.defaultParams, null, 2)
+        : "",
+    paramMode: model.paramMode ?? "default",
   }
 }
 
@@ -211,7 +302,6 @@ function buildPricingDraft(
   if (pricing.input == null || pricing.output == null) {
     throw new Error(t("models.customPricingRequired"))
   }
-  // 输入框按当前显示货币填写，提交前统一换算回后端计费使用的 USD。
   return {
     ...(pricing.input != null ? { input: convertDisplayAmountToUsd(pricing.input) } : {}),
     ...(pricing.output != null ? { output: convertDisplayAmountToUsd(pricing.output) } : {}),
@@ -220,19 +310,37 @@ function buildPricingDraft(
   }
 }
 
+function parseParamsJson(raw: string): Record<string, unknown> | null {
+  const trimmed = raw.trim()
+  if (!trimmed) return null
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(trimmed)
+  } catch {
+    throw new Error("defaultParams must be a valid JSON object")
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("defaultParams must be a JSON object")
+  }
+  return Object.keys(parsed as Record<string, unknown>).length > 0
+    ? (parsed as Record<string, unknown>)
+    : null
+}
+
 function parseMetadataDraft(
   draft: ModelMetadataDraft,
   t: (key: string, options?: Record<string, unknown>) => string,
 ): ParsedModelMetadataDraft {
   const context = parseOptionalNumber(draft.context, t("models.contextLength"), t, { integer: true, min: 1 })
   const pricing = buildPricingDraft(draft, t)
-  return { context, pricing }
+  const defaultParams = parseParamsJson(draft.defaultParamsJson)
+  return { context, pricing, defaultParams }
 }
 
 function LoadingSkeleton() {
   return (
     <div className="space-y-3 p-4">
-      {Array.from({ length: 4 }).map((_, i) => (
+      {Array.from({ length: 6 }).map((_, i) => (
         <Skeleton key={i} className="h-8 w-full" />
       ))}
     </div>
@@ -248,17 +356,29 @@ export function ModelsPage({
 }) {
   const { t } = useTranslation()
   useCurrency()
-  const [openaiModels, setOpenaiModels] = useState<GatewayModel[] | null>(null)
-  const [anthropicModels, setAntropicModels] = useState<GatewayModel[] | null>(null)
+  const [models, setModels] = useState<GatewayModel[] | null>(null)
+  const [searchQuery, setSearchQuery] = useState("")
+  const [channelFilter, setChannelFilter] = useState("all")
+  const [protocolFilter, setProtocolFilter] = useState<"all" | "openai" | "anthropic">("all")
   const [error, setError] = useState("")
   const [loading, setLoading] = useState(false)
   const [testDialogOpen, setTestDialogOpen] = useState(false)
   const [testDialogModel, setTestDialogModel] = useState<GatewayModel | null>(null)
+  const [testDialogProtocol, setTestDialogProtocol] = useState<"openai" | "anthropic">("openai")
   const [testDialogResult, setTestDialogResult] = useState<TestProviderResult | null>(null)
   const [testDialogLoading, setTestDialogLoading] = useState(false)
   const [editDialogOpen, setEditDialogOpen] = useState(false)
   const [editDialogModel, setEditDialogModel] = useState<GatewayModel | null>(null)
-  const [editDraft, setEditDraft] = useState<ModelMetadataDraft>({ context: "", input: "", output: "", cacheRead: "", cacheWrite: "" })
+  const [editDraft, setEditDraft] = useState<ModelMetadataDraft>({
+    context: "",
+    input: "",
+    output: "",
+    cacheRead: "",
+    cacheWrite: "",
+    protocols: ["openai"],
+    defaultParamsJson: "",
+    paramMode: "default",
+  })
   const [editError, setEditError] = useState("")
   const [savingMetadata, setSavingMetadata] = useState(false)
 
@@ -266,8 +386,8 @@ export function ModelsPage({
     setLoading(true)
     try {
       const data = await fetchModels()
-      setOpenaiModels(data.openai)
-      setAntropicModels(data.anthropic)
+      const unified = data.items ?? dedupeFallbackModels(data.openai, data.anthropic)
+      setModels(unified)
       setError("")
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)
@@ -285,40 +405,59 @@ export function ModelsPage({
     void loadModels()
   }, [])
 
+  const channelOptions = useMemo(() => {
+    if (!models) return []
+    return Array.from(new Set(models.map((m) => m.channelName))).sort((a, b) => a.localeCompare(b))
+  }, [models])
+
+  const filteredModels = useMemo(() => {
+    if (!models) return []
+    const q = searchQuery.trim().toLowerCase()
+    return models.filter((model) => {
+      const protos = getModelProtocols(model)
+      if (channelFilter !== "all" && model.channelName !== channelFilter) return false
+      if (protocolFilter !== "all" && !protos.includes(protocolFilter)) return false
+      if (q && !`${model.channelName}/${model.id}`.toLowerCase().includes(q)) return false
+      return true
+    })
+  }, [models, searchQuery, channelFilter, protocolFilter])
+
   const openTestDialog = async (model: GatewayModel) => {
+    const firstProto = getModelProtocols(model)[0] ?? model.type
     setTestDialogModel(model)
+    setTestDialogProtocol(firstProto)
     setTestDialogResult(null)
     setTestDialogOpen(true)
     setTestDialogLoading(true)
     try {
-      const result = await testProvider(model.channelName, model.id)
+      const result = await testProvider(model.channelName, model.id, firstProto)
       setTestDialogResult(result)
     } catch (err) {
-      const errorResult: TestProviderResult = {
+      setTestDialogResult({
         status: "error",
         statusCode: 0,
         message: err instanceof Error ? err.message : String(err),
-      }
-      setTestDialogResult(errorResult)
+      })
     } finally {
       setTestDialogLoading(false)
     }
   }
 
-  async function handleRetest() {
+  async function handleRetest(protoOverride?: "openai" | "anthropic") {
     if (!testDialogModel) return
+    const targetProto = protoOverride ?? testDialogProtocol
+    setTestDialogProtocol(targetProto)
     setTestDialogResult(null)
     setTestDialogLoading(true)
     try {
-      const result = await testProvider(testDialogModel.channelName, testDialogModel.id)
+      const result = await testProvider(testDialogModel.channelName, testDialogModel.id, targetProto)
       setTestDialogResult(result)
     } catch (err) {
-      const errorResult: TestProviderResult = {
+      setTestDialogResult({
         status: "error",
         statusCode: 0,
         message: err instanceof Error ? err.message : String(err),
-      }
-      setTestDialogResult(errorResult)
+      })
     } finally {
       setTestDialogLoading(false)
     }
@@ -336,15 +475,25 @@ export function ModelsPage({
     setSavingMetadata(true)
     try {
       const parsedDraft = parseMetadataDraft(editDraft, t)
+      const channelProtos = editDialogModel.channelProtocols ?? getModelProtocols(editDialogModel)
+      const sendProtocols =
+        channelProtos.length > 1
+          ? editDraft.protocols.length === channelProtos.length
+            ? null
+            : editDraft.protocols
+          : undefined
       const updated = await updateModelMetadata(editDialogModel.channelName, editDialogModel.id, {
         context: parsedDraft.context,
         pricing: parsedDraft.pricing,
+        ...(sendProtocols !== undefined ? { protocols: sendProtocols } : {}),
+        defaultParams: parsedDraft.defaultParams,
+        paramMode: parsedDraft.defaultParams ? editDraft.paramMode : null,
       })
-      const updateList = (models: GatewayModel[] | null) => models?.map((model) => (
-        model.channelName === updated.channelName && model.id === updated.id ? updated : model
-      )) ?? null
-      setOpenaiModels(updateList)
-      setAntropicModels(updateList)
+      setModels((current) =>
+        current?.map((model) =>
+          model.channelName === updated.channelName && model.id === updated.id ? updated : model,
+        ) ?? null,
+      )
       setEditDialogOpen(false)
       setEditDialogModel(null)
       setEditError("")
@@ -361,7 +510,7 @@ export function ModelsPage({
     }
   }
 
-  const totalCount = (openaiModels?.length ?? 0) + (anthropicModels?.length ?? 0)
+  const totalCount = models?.length ?? 0
 
   return (
     <div className="flex flex-col gap-6">
@@ -369,11 +518,7 @@ export function ModelsPage({
         <PageHeader
           icon={BookOpen}
           title={t("models.title", "可用模型")}
-          description={
-            openaiModels !== null && anthropicModels !== null
-              ? t("models.totalCount", { count: totalCount })
-              : undefined
-          }
+          description={models !== null ? t("models.totalCount", { count: totalCount }) : undefined}
           actions={
             <Button
               type="button"
@@ -416,9 +561,7 @@ export function ModelsPage({
             <Terminal className="h-4 w-4 text-muted-foreground" />
             <CardTitle className="text-sm">{t("models.endpointsTitle")}</CardTitle>
           </div>
-          <CardDescription>
-            {t("models.endpointsDesc")}
-          </CardDescription>
+          <CardDescription>{t("models.endpointsDesc")}</CardDescription>
         </CardHeader>
         <CardContent className="pb-4">
           <div className="grid gap-3 sm:grid-cols-2">
@@ -426,7 +569,7 @@ export function ModelsPage({
               <p className="text-xs font-medium text-foreground">{t("models.openaiProtocol")}</p>
               <div className="space-y-1">
                 {["/openai/v1/chat/completions", "/openai/v1/responses", "/openai/v1/models"].map((path) => (
-                  <code key={path} className="block rounded bg-muted px-2 py-1 text-xs font-mono text-muted-foreground">
+                  <code key={path} className="block rounded bg-muted px-2 py-1 font-mono text-xs text-muted-foreground">
                     {path}
                   </code>
                 ))}
@@ -436,7 +579,7 @@ export function ModelsPage({
               <p className="text-xs font-medium text-foreground">{t("models.anthropicProtocol")}</p>
               <div className="space-y-1">
                 {["/anthropic/v1/messages", "/anthropic/v1/messages/count_tokens", "/anthropic/v1/models"].map((path) => (
-                  <code key={path} className="block rounded bg-muted px-2 py-1 text-xs font-mono text-muted-foreground">
+                  <code key={path} className="block rounded bg-muted px-2 py-1 font-mono text-xs text-muted-foreground">
                     {path}
                   </code>
                 ))}
@@ -446,42 +589,62 @@ export function ModelsPage({
         </CardContent>
       </Card>
 
-      {/* Anthropic */}
+      {/* Unified Channel / Model table */}
       <Card>
         <CardHeader>
-          <div className="flex items-center gap-2">
-            <CardTitle>Anthropic</CardTitle>
-            {anthropicModels !== null && (
-              <Badge variant="secondary">{anthropicModels.length}</Badge>
-            )}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <div className="flex items-center gap-2">
+                <CardTitle>{t("models.unifiedTitle")}</CardTitle>
+                {models !== null && <Badge variant="secondary">{filteredModels.length}</Badge>}
+              </div>
+              <CardDescription className="mt-1">{t("models.unifiedDesc")}</CardDescription>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative w-56">
+                <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+                <Input
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder={t("models.filterSearchPlaceholder")}
+                  className="h-8 pl-8 text-xs"
+                />
+              </div>
+              <Select value={channelFilter} onValueChange={setChannelFilter}>
+                <SelectTrigger className="h-8 w-36 text-xs">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectGroup>
+                    <SelectItem value="all">{t("models.filterAllChannels")}</SelectItem>
+                    {channelOptions.map((ch) => (
+                      <SelectItem key={ch} value={ch}>
+                        {ch}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
+              <Select value={protocolFilter} onValueChange={(v) => setProtocolFilter(v as "all" | "openai" | "anthropic")}>
+                <SelectTrigger className="h-8 w-32 text-xs">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectGroup>
+                    <SelectItem value="all">{t("models.filterAllProtocols")}</SelectItem>
+                    <SelectItem value="openai">OpenAI</SelectItem>
+                    <SelectItem value="anthropic">Anthropic</SelectItem>
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
+            </div>
           </div>
-          <CardDescription>{t("models.anthropicDesc")}</CardDescription>
         </CardHeader>
         <CardContent className="p-0">
-          {anthropicModels === null ? (
+          {models === null ? (
             <LoadingSkeleton />
           ) : (
-            <ModelTable models={anthropicModels} onTest={openTestDialog} onEdit={openEditDialog} />
-          )}
-        </CardContent>
-      </Card>
-
-      {/* OpenAI */}
-      <Card>
-        <CardHeader>
-          <div className="flex items-center gap-2">
-            <CardTitle>OpenAI</CardTitle>
-            {openaiModels !== null && (
-              <Badge variant="secondary">{openaiModels.length}</Badge>
-            )}
-          </div>
-          <CardDescription>{t("models.openaiDesc")}</CardDescription>
-        </CardHeader>
-        <CardContent className="p-0">
-          {openaiModels === null ? (
-            <LoadingSkeleton />
-          ) : (
-            <ModelTable models={openaiModels} onTest={openTestDialog} onEdit={openEditDialog} />
+            <ModelTable models={filteredModels} onTest={openTestDialog} onEdit={openEditDialog} />
           )}
         </CardContent>
       </Card>
@@ -495,6 +658,23 @@ export function ModelsPage({
               {t("models.testDialogDesc", { model: testDialogModel?.id, channel: testDialogModel?.channelName })}
             </DialogDescription>
           </DialogHeader>
+
+          {testDialogModel && getModelProtocols(testDialogModel).length > 1 ? (
+            <div className="flex items-center gap-2">
+              {getModelProtocols(testDialogModel).map((proto) => (
+                <Button
+                  key={proto}
+                  type="button"
+                  size="xs"
+                  variant={testDialogProtocol === proto ? "default" : "outline"}
+                  disabled={testDialogLoading}
+                  onClick={() => void handleRetest(proto)}
+                >
+                  {proto === "anthropic" ? "Anthropic" : "OpenAI"}
+                </Button>
+              ))}
+            </div>
+          ) : null}
 
           {testDialogLoading && !testDialogResult && (
             <div className="flex items-center justify-center gap-2 py-8 text-sm text-muted-foreground">
@@ -530,23 +710,12 @@ export function ModelsPage({
           )}
 
           <DialogFooter>
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => setTestDialogOpen(false)}
-            >
+            <Button type="button" variant="outline" onClick={() => setTestDialogOpen(false)}>
               {t("common.close")}
             </Button>
             {testDialogResult && (
-              <Button
-                type="button"
-                onClick={handleRetest}
-                disabled={testDialogLoading}
-              >
-                <RefreshCw
-                  data-icon="inline-start"
-                  className={testDialogLoading ? "animate-spin" : ""}
-                />
+              <Button type="button" onClick={() => void handleRetest()} disabled={testDialogLoading}>
+                <RefreshCw data-icon="inline-start" className={testDialogLoading ? "animate-spin" : ""} />
                 {testDialogLoading ? `${t("common.testing")}...` : t("models.retest")}
               </Button>
             )}
@@ -554,6 +723,7 @@ export function ModelsPage({
         </DialogContent>
       </Dialog>
 
+      {/* 编辑弹窗 */}
       <Dialog open={editDialogOpen} onOpenChange={setEditDialogOpen}>
         <DialogContent className="sm:max-w-2xl">
           <DialogHeader>
@@ -569,6 +739,39 @@ export function ModelsPage({
             </Alert>
           ) : null}
           <FieldGroup className="grid gap-4 md:grid-cols-2">
+            {(editDialogModel?.channelProtocols?.length ?? 0) > 1 ? (
+              <Field className="md:col-span-2">
+                <FieldLabel>{t("models.protocolsScopeLabel")}</FieldLabel>
+                <div className="flex flex-wrap items-center gap-4">
+                  {(editDialogModel?.channelProtocols ?? []).map((proto) => {
+                    const checked = editDraft.protocols.includes(proto)
+                    const isOnlyOne = checked && editDraft.protocols.length <= 1
+                    return (
+                      <label key={proto} className="flex cursor-pointer items-center gap-2 text-sm">
+                        <Checkbox
+                          checked={checked}
+                          disabled={isOnlyOne}
+                          onCheckedChange={(val) => {
+                            setEditDraft((cur) => {
+                              if (val === true) {
+                                return cur.protocols.includes(proto)
+                                  ? cur
+                                  : { ...cur, protocols: [...cur.protocols, proto] }
+                              }
+                              if (cur.protocols.length <= 1) return cur
+                              return { ...cur, protocols: cur.protocols.filter((p) => p !== proto) }
+                            })
+                          }}
+                        />
+                        <span>{proto === "anthropic" ? "Anthropic" : "OpenAI"}</span>
+                      </label>
+                    )
+                  })}
+                </div>
+                <FieldDescription>{t("models.protocolsScopeHint")}</FieldDescription>
+              </Field>
+            ) : null}
+
             <Field>
               <FieldLabel htmlFor="model-context-override">{t("models.contextLength")}</FieldLabel>
               <FieldContent>
@@ -629,9 +832,40 @@ export function ModelsPage({
                 />
               </FieldContent>
             </Field>
+            <Field>
+              <FieldLabel>{t("models.paramModeLabel")}</FieldLabel>
+              <Select
+                value={editDraft.paramMode}
+                onValueChange={(v) => setEditDraft((cur) => ({ ...cur, paramMode: v as ParameterMergeMode }))}
+              >
+                <SelectTrigger className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectGroup>
+                    <SelectItem value="default">{t("models.paramModeDefault")}</SelectItem>
+                    <SelectItem value="override">{t("models.paramModeOverride")}</SelectItem>
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
+            </Field>
+            <Field className="md:col-span-2">
+              <FieldLabel htmlFor="model-default-params">{t("models.paramsLabel")}</FieldLabel>
+              <Textarea
+                id="model-default-params"
+                rows={4}
+                className="font-mono text-xs"
+                placeholder={'{\n  "reasoning_effort": "medium"\n}'}
+                value={editDraft.defaultParamsJson}
+                onChange={(event) => setEditDraft((current) => ({ ...current, defaultParamsJson: event.target.value }))}
+              />
+              <FieldDescription>{t("models.paramsHint")}</FieldDescription>
+            </Field>
           </FieldGroup>
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => setEditDialogOpen(false)}>{t("common.cancel")}</Button>
+            <Button type="button" variant="outline" onClick={() => setEditDialogOpen(false)}>
+              {t("common.cancel")}
+            </Button>
             <Button type="button" disabled={savingMetadata} onClick={() => void handleSaveMetadata()}>
               {savingMetadata ? t("common.saving") : t("common.save")}
             </Button>

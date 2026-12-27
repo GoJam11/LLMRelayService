@@ -11,9 +11,13 @@ import {
   getProviderConfig,
   getProviderEndpointForType,
   getProviderEndpoints,
+  getUnifiedChannelModels,
   modelSupportsProtocol,
   resolveAuthForEndpoint,
+  updateProviderModelConfig,
   type ModelInfo,
+  type ParameterMergeMode,
+  type UnifiedModelInfo,
   type UpstreamType,
 } from './config';
 import { resolveBuiltinProviderForConfig } from './builtin-providers';
@@ -39,8 +43,8 @@ export interface UpstreamModelsPreviewInput {
 
 const PROVIDER_TEST_TIMEOUT_MS = 30000;
 
-function enrichModel(
-  model: ModelInfo,
+function enrichModel<T extends ModelInfo | UnifiedModelInfo>(
+  model: T,
   overrides: Map<string, { context?: number; pricing?: unknown; updatedAt: number }>,
 ) {
   const override = overrides.get(getModelOverrideKey(model.channelName, model.id));
@@ -63,21 +67,23 @@ function enrichModel(
   };
 }
 
-/** 所有启用渠道的模型，按 openai / anthropic 分组，附带价格与上下文（含手动覆盖）。 */
-export async function listChannelModelsWithMetadata(): Promise<{ openai: unknown[]; anthropic: unknown[] }> {
+/** 所有启用渠道的模型：返回统一去重的 `items`（渠道/模型实体）以及兼容旧版的 `openai`/`anthropic` 分组。 */
+export async function listChannelModelsWithMetadata(): Promise<{ items: unknown[]; openai: unknown[]; anthropic: unknown[] }> {
   await ensureProviderConfigsLoaded();
   await Promise.all([ensureModelCatalogLoaded(), ensurePricingLoaded()]);
 
+  const unifiedModels = getUnifiedChannelModels();
   const rawModels = getChannelModels();
   const overrides = await listModelMetadataOverrides();
 
   return {
+    items: unifiedModels.map((m) => enrichModel(m, overrides)),
     openai: rawModels.filter((m) => m.type === 'openai').map((m) => enrichModel(m, overrides)),
     anthropic: rawModels.filter((m) => m.type === 'anthropic').map((m) => enrichModel(m, overrides)),
   };
 }
 
-/** 手动覆盖某个渠道模型的上下文长度和价格。 */
+/** 更新某个渠道/模型实体的上下文长度、价格、协议范围及模型级默认参数。 */
 export async function setChannelModelMetadata(
   channelName: string,
   modelId: string,
@@ -85,21 +91,51 @@ export async function setChannelModelMetadata(
 ): Promise<AdminResult> {
   await ensureProviderConfigsLoaded();
 
-  const model = getChannelModels().find((item) => item.channelName === channelName && item.id === modelId);
-  if (!model) {
+  const existingUnified = getUnifiedChannelModels().find(
+    (item) => item.channelName === channelName && item.id === modelId,
+  );
+  if (!existingUnified) {
     return { status: 404, body: { error: '模型不存在' } };
   }
 
+  const record = payload && typeof payload === 'object' && !Array.isArray(payload)
+    ? (payload as Record<string, unknown>)
+    : {};
+  const hasModelConfigPatch =
+    'protocols' in record || 'defaultParams' in record || 'paramMode' in record;
+  const hasOverridePatch =
+    'context' in record || 'pricing' in record || !hasModelConfigPatch;
+
   try {
-    const override = await upsertModelMetadataOverride(channelName, modelId, payload as any);
+    if (hasModelConfigPatch) {
+      await updateProviderModelConfig(channelName, modelId, {
+        ...(Object.prototype.hasOwnProperty.call(record, 'protocols')
+          ? { protocols: record.protocols as UpstreamType[] | null }
+          : {}),
+        ...(Object.prototype.hasOwnProperty.call(record, 'defaultParams')
+          ? { defaultParams: record.defaultParams as Record<string, unknown> | null }
+          : {}),
+        ...(Object.prototype.hasOwnProperty.call(record, 'paramMode')
+          ? { paramMode: record.paramMode as ParameterMergeMode | null }
+          : {}),
+      });
+    }
+
+    const override = hasOverridePatch
+      ? await upsertModelMetadataOverride(channelName, modelId, record as any)
+      : (await listModelMetadataOverrides()).get(getModelOverrideKey(channelName, modelId)) ?? null;
+
     await Promise.all([ensureModelCatalogLoaded(), ensurePricingLoaded()]);
-    const pricing = override?.pricing ?? getModelPricing(model.id);
-    const context = override?.context ?? model.context ?? lookupModelContext(model.id);
+    const refreshedModel =
+      getUnifiedChannelModels().find((item) => item.channelName === channelName && item.id === modelId) ??
+      existingUnified;
+    const pricing = override?.pricing ?? getModelPricing(refreshedModel.id);
+    const context = override?.context ?? refreshedModel.context ?? lookupModelContext(refreshedModel.id);
 
     return {
       status: 200,
       body: {
-        ...model,
+        ...refreshedModel,
         context,
         ...(pricing ? { pricing } : {}),
         ...(override

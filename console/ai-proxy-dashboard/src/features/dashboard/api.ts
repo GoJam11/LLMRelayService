@@ -204,13 +204,20 @@ export type TestProviderResult = {
   rawResponse?: unknown
 }
 
-export function testProvider(channelName: string, model?: string): Promise<TestProviderResult> {
+export function testProvider(
+  channelName: string,
+  model?: string,
+  type?: "openai" | "anthropic",
+): Promise<TestProviderResult> {
+  const payload: { model?: string; type?: "openai" | "anthropic" } = {}
+  if (model) payload.model = model
+  if (type) payload.type = type
   return requestJson(`/__console/api/providers/${encodeURIComponent(channelName)}/test`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
     },
-    body: JSON.stringify(model ? { model } : {}),
+    body: JSON.stringify(payload),
   })
 }
 

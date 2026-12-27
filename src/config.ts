@@ -33,17 +33,25 @@ export interface ProviderProtocolEndpoint {
   authHeader?: RouteAuthHeader;
 }
 
+export type ParameterMergeMode = 'default' | 'override';
+
 export interface ModelConfig {
   model: string;
   context?: number;
   /** 可选：限制该模型仅通过指定协议暴露（缺省则对渠道所有已启用协议均可用）。 */
   protocols?: UpstreamType[];
+  /** 可选：渠道/模型级默认请求参数（如 reasoning_effort、temperature 等）。 */
+  defaultParams?: Record<string, unknown>;
+  /** 可选：模型参数合并策略（default=仅客户端未传时填充，override=强制覆盖）。 */
+  paramMode?: ParameterMergeMode;
   [key: string]: unknown;
 }
 
 export interface VirtualRouteTarget {
   provider: string;
   model: string;
+  params?: Record<string, unknown>;
+  paramMode?: ParameterMergeMode;
 }
 
 export interface ConfigEntry {
@@ -83,6 +91,14 @@ export interface RouteResult {
   claudeCodeCompat?: boolean;
   /** OpenAI /v1/responses handling strategy for this provider. */
   responsesMode?: OpenAiResponsesMode;
+  /** 渠道级默认请求参数（去除内部 responsesMode 后）。 */
+  extraFields?: Record<string, unknown>;
+  /** 渠道/模型级请求参数。 */
+  modelParams?: Record<string, unknown>;
+  modelParamMode?: ParameterMergeMode;
+  /** 路由目标级请求参数（来自自定义路由 target.params）。 */
+  targetParams?: Record<string, unknown>;
+  targetParamMode?: ParameterMergeMode;
   /** 当请求 model 是一个别名时，此字段为真实的上游模型名，需要改写请求体 */
   resolvedModel?: string;
   /** Public virtual model name that selected this explicit target. */
@@ -201,6 +217,29 @@ function normalizeLegacyModel(item: string | ModelConfig, index: number): ModelC
       normalized.protocols = deduped;
     } else {
       delete normalized.protocols;
+    }
+  }
+
+  if ('defaultParams' in normalized) {
+    if (normalized.defaultParams == null) {
+      delete normalized.defaultParams;
+    } else if (typeof normalized.defaultParams !== 'object' || Array.isArray(normalized.defaultParams)) {
+      throw new Error(`models[${index}].defaultParams 必须是 JSON 对象`);
+    } else {
+      const copy = { ...(normalized.defaultParams as Record<string, unknown>) };
+      if (Object.keys(copy).length > 0) {
+        normalized.defaultParams = copy;
+      } else {
+        delete normalized.defaultParams;
+      }
+    }
+  }
+
+  if ('paramMode' in normalized) {
+    if (normalized.paramMode == null || normalized.paramMode === '') {
+      delete normalized.paramMode;
+    } else if (normalized.paramMode !== 'default' && normalized.paramMode !== 'override') {
+      throw new Error(`models[${index}].paramMode 必须是 default 或 override`);
     }
   }
 
@@ -513,6 +552,7 @@ function buildRouteResult(
   path: string,
   search: string,
   preferredType?: UpstreamType,
+  matchedModelId?: string,
 ): RouteResult {
   // 路径拼接规则：
   // - OpenAI 端点：去掉请求路径中的 /v1，用户必须在 targetBaseUrl 中包含 /v1
@@ -536,6 +576,15 @@ function buildRouteResult(
     if (!normalizedPath) normalizedPath = '/';
   }
 
+  const channelExtraFields = stripResponsesModeFromExtraFields(entry.extraFields);
+  const matchedModelConfig = matchedModelId
+    ? (entry.models ?? []).find((candidate) => getModelId(candidate) === matchedModelId)
+    : undefined;
+  const modelParams =
+    matchedModelConfig?.defaultParams && Object.keys(matchedModelConfig.defaultParams).length > 0
+      ? matchedModelConfig.defaultParams
+      : undefined;
+
   return {
     channelName,
     type: providerType,
@@ -546,6 +595,9 @@ function buildRouteResult(
     ...(providerType === 'openai'
       ? { responsesMode: getOpenAiResponsesMode(entry, providerType) }
       : {}),
+    ...(channelExtraFields ? { extraFields: channelExtraFields } : {}),
+    ...(modelParams ? { modelParams } : {}),
+    ...(matchedModelConfig?.paramMode ? { modelParamMode: matchedModelConfig.paramMode } : {}),
   };
 }
 
@@ -562,9 +614,15 @@ function resolveExplicitTargetRoute(pathname: string, search: string, target: Vi
   ) {
     return null;
   }
+  const targetParams =
+    target.params && Object.keys(target.params).length > 0
+      ? target.params
+      : undefined;
   return {
-    ...buildRouteResult(resolvedChannelName, entry, pathname, search, expectedType),
+    ...buildRouteResult(resolvedChannelName, entry, pathname, search, expectedType, target.model),
     resolvedModel: target.model,
+    ...(targetParams ? { targetParams } : {}),
+    ...(target.paramMode ? { targetParamMode: target.paramMode } : {}),
   };
 }
 
@@ -1096,7 +1154,7 @@ export function resolveRoutesForModelFallback(pathname: string, search: string, 
   if (!expectedType) return [];
 
   return findRoutesByModel(model, expectedType).map((matched) =>
-    buildRouteResult(matched.channelName, matched.entry, pathname, search, expectedType),
+    buildRouteResult(matched.channelName, matched.entry, pathname, search, expectedType, model),
   );
 }
 
@@ -1121,9 +1179,10 @@ export function resolveRoutesForAnyModelFallback(pathname: string, search: strin
     if (!getProviderEndpointForType(entry, expectedType)) continue;
     for (const model of entry.models ?? []) {
       if (!modelSupportsProtocol(model, expectedType)) continue;
+      const modelId = getModelId(model);
       routes.push({
-        ...buildRouteResult(channelName, entry, pathname, search, expectedType),
-        resolvedModel: getModelId(model),
+        ...buildRouteResult(channelName, entry, pathname, search, expectedType, modelId),
+        resolvedModel: modelId,
       });
     }
   }
@@ -1199,7 +1258,7 @@ export function resolveRoutesByModel(pathname: string, search: string, model: st
   }
 
   return findRoutesByModel(model, expectedType).map((matched) =>
-    buildRouteResult(matched.channelName, matched.entry, pathname, search, expectedType),
+    buildRouteResult(matched.channelName, matched.entry, pathname, search, expectedType, model),
   );
 }
 
@@ -1294,6 +1353,135 @@ export function getChannelModels(): ModelInfo[] {
     }
   }
   return models;
+}
+
+export interface UnifiedModelInfo {
+  id: string;
+  channelName: string;
+  type: UpstreamType;
+  protocols: UpstreamType[];
+  channelProtocols: UpstreamType[];
+  explicitProtocols?: UpstreamType[];
+  context?: number;
+  defaultParams?: Record<string, unknown>;
+  paramMode?: ParameterMergeMode;
+  reasoning?: boolean;
+  reasoningLevels?: string[];
+}
+
+export function getUnifiedChannelModels(): UnifiedModelInfo[] {
+  const models: UnifiedModelInfo[] = [];
+  const sortedConfigs = Object.entries(getConfigs()).sort((a, b) => {
+    const priorityA = a[1].priority ?? 0;
+    const priorityB = b[1].priority ?? 0;
+    if (priorityB !== priorityA) return priorityB - priorityA;
+    return a[0].localeCompare(b[0]);
+  });
+
+  for (const [channelName, entry] of sortedConfigs) {
+    if (entry.enabled === false) continue;
+    const channelProtocols = getProviderEndpoints(entry).map((ep) => ep.type);
+    const seenIds = new Set<string>();
+    for (const model of entry.models ?? []) {
+      const modelId = getModelId(model);
+      if (seenIds.has(modelId)) continue;
+      seenIds.add(modelId);
+      const effectiveProtocols = channelProtocols.filter((proto) => modelSupportsProtocol(model, proto));
+      if (effectiveProtocols.length === 0) continue;
+      const defaultParams =
+        model.defaultParams && Object.keys(model.defaultParams).length > 0
+          ? model.defaultParams
+          : undefined;
+      models.push({
+        id: modelId,
+        channelName,
+        type: effectiveProtocols[0]!,
+        protocols: effectiveProtocols,
+        channelProtocols,
+        ...(model.protocols && model.protocols.length > 0 ? { explicitProtocols: [...model.protocols] } : {}),
+        context: model.context,
+        ...(defaultParams ? { defaultParams } : {}),
+        ...(model.paramMode ? { paramMode: model.paramMode } : {}),
+        reasoning: typeof model.reasoning === 'boolean' ? model.reasoning : undefined,
+        reasoningLevels: Array.isArray(model.reasoning_levels) ? (model.reasoning_levels as string[]) : undefined,
+      });
+    }
+  }
+  return models;
+}
+
+export async function updateProviderModelConfig(
+  channelName: string,
+  modelId: string,
+  patch: {
+    protocols?: UpstreamType[] | null;
+    defaultParams?: Record<string, unknown> | null;
+    paramMode?: ParameterMergeMode | null;
+  },
+): Promise<ModelConfig> {
+  await ensureProviderConfigsLoaded();
+  const entry = getConfigs()[channelName];
+  if (!entry) {
+    throw new Error(`Provider "${channelName}" 不存在`);
+  }
+  const channelProtocols = getProviderEndpoints(entry).map((ep) => ep.type);
+  const existingIndex = (entry.models ?? []).findIndex((candidate) => getModelId(candidate) === modelId);
+  if (existingIndex < 0) {
+    throw new Error(`模型 "${modelId}" 在渠道 "${channelName}" 中不存在`);
+  }
+
+  const currentModel = entry.models![existingIndex]!;
+  const nextModel: ModelConfig = { ...currentModel };
+
+  if (patch.protocols !== undefined) {
+    if (patch.protocols === null || patch.protocols.length === 0) {
+      delete nextModel.protocols;
+    } else {
+      const deduped: UpstreamType[] = [];
+      for (const proto of patch.protocols) {
+        const normalized = normalizeProviderType(proto);
+        if (!channelProtocols.includes(normalized)) {
+          throw new Error(`渠道 "${channelName}" 未启用 ${normalized} 协议`);
+        }
+        if (!deduped.includes(normalized)) deduped.push(normalized);
+      }
+      if (deduped.length === channelProtocols.length) {
+        delete nextModel.protocols;
+      } else {
+        nextModel.protocols = deduped;
+      }
+    }
+  }
+
+  if (patch.defaultParams !== undefined) {
+    if (patch.defaultParams === null) {
+      delete nextModel.defaultParams;
+    } else if (typeof patch.defaultParams !== 'object' || Array.isArray(patch.defaultParams)) {
+      throw new Error('defaultParams 必须是 JSON 对象或 null');
+    } else {
+      const copy = { ...patch.defaultParams };
+      if (Object.keys(copy).length > 0) {
+        nextModel.defaultParams = copy;
+      } else {
+        delete nextModel.defaultParams;
+      }
+    }
+  }
+
+  if (patch.paramMode !== undefined) {
+    if (patch.paramMode === null) {
+      delete nextModel.paramMode;
+    } else if (patch.paramMode !== 'default' && patch.paramMode !== 'override') {
+      throw new Error('paramMode 必须是 default 或 override');
+    } else {
+      nextModel.paramMode = patch.paramMode;
+    }
+  }
+
+  const nextModels = [...(entry.models ?? [])];
+  nextModels[existingIndex] = nextModel;
+  await updateProvider(channelName, { models: nextModels });
+  return nextModel;
 }
 
 export function getProviders(): ProviderInfo[] {
@@ -1427,6 +1615,22 @@ export async function toggleProvider(channelName: string, enabled: boolean): Pro
  * 请求上游 /v1/models 并把结果写入 entry.models（原地修改）。
  * 认证信息缺失或上游请求失败时抛错。
  */
+function mergeSyncedModelIds(existingModels: ModelConfig[] | undefined, ids: string[]): ModelConfig[] {
+  const existingById = new Map<string, ModelConfig>();
+  for (const model of existingModels ?? []) {
+    existingById.set(getModelId(model), model);
+  }
+  const seen = new Set<string>();
+  const merged: ModelConfig[] = [];
+  for (const id of ids) {
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const prev = existingById.get(id);
+    merged.push(prev ? { ...prev, model: id } : { model: id });
+  }
+  return merged;
+}
+
 async function syncEntryModelsFromUpstream(entry: ConfigEntry): Promise<void> {
   if (!entry.auth?.value) {
     throw new Error('开启「自动同步上游模型」需要先配置认证信息（Credential）');
@@ -1442,7 +1646,7 @@ async function syncEntryModelsFromUpstream(entry: ConfigEntry): Promise<void> {
   if (ids.length === 0) {
     throw new Error('上游未返回任何模型，无法开启自动同步');
   }
-  entry.models = ids.map((id) => ({ model: id }));
+  entry.models = mergeSyncedModelIds(entry.models, ids);
 }
 
 /**
@@ -1476,7 +1680,7 @@ export async function runAutoModelSync(): Promise<{ synced: number; failed: numb
         console.warn(`[auto-sync] "${channelName}" 上游返回空模型列表，保留原有配置`);
         continue;
       }
-      await updateConsoleProviderModels(channelName, ids.map((id) => ({ model: id })));
+      await updateConsoleProviderModels(channelName, mergeSyncedModelIds(entry.models, ids));
       synced += 1;
       console.log(`[auto-sync] "${channelName}" 已同步 ${ids.length} 个上游模型`);
     } catch (error) {

@@ -33,9 +33,14 @@ export type ModelMetadataOverride = {
   updatedAt: number
 }
 
+export type ParameterMergeMode = "default" | "override"
+
 export type UpdateModelMetadataPayload = {
   context?: number | null
   pricing?: Partial<ConsoleModelPricing> | null
+  protocols?: Array<"openai" | "anthropic"> | null
+  defaultParams?: Record<string, unknown> | null
+  paramMode?: ParameterMergeMode | null
 }
 
 export type ConsoleCostBreakdown = {
@@ -262,6 +267,8 @@ export type ProviderModelInfo = {
   model: string
   context?: number
   protocols?: Array<"openai" | "anthropic">
+  defaultParams?: Record<string, unknown>
+  paramMode?: ParameterMergeMode
   [key: string]: unknown
 }
 
@@ -431,14 +438,27 @@ export type GatewayModel = {
   id: string
   channelName: string
   type: "anthropic" | "openai"
+  protocols?: Array<"openai" | "anthropic">
+  channelProtocols?: Array<"openai" | "anthropic">
+  explicitProtocols?: Array<"openai" | "anthropic">
+  defaultParams?: Record<string, unknown>
+  paramMode?: ParameterMergeMode
   context?: number
   pricing?: ConsoleModelPricing
   override?: ModelMetadataOverride
 }
 
 export type ConsoleModelsPayload = {
+  items?: GatewayModel[]
   openai: GatewayModel[]
   anthropic: GatewayModel[]
+}
+
+export type ModelAliasTarget = {
+  provider: string
+  model: string
+  params?: Record<string, unknown>
+  paramMode?: ParameterMergeMode
 }
 
 export type ModelAlias = {
@@ -446,7 +466,7 @@ export type ModelAlias = {
   alias: string
   provider: string
   model: string
-  targets: Array<{ provider: string; model: string }>
+  targets: ModelAliasTarget[]
   description: string | null
   visible: boolean
   enabled: boolean
@@ -463,7 +483,7 @@ export type ModelAliasMutationPayload = {
   alias?: string
   provider?: string
   model?: string
-  targets?: Array<{ provider: string; model: string }>
+  targets?: ModelAliasTarget[]
   description?: string | null
   visible?: boolean
   enabled?: boolean
